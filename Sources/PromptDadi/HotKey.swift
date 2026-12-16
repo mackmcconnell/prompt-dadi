@@ -90,11 +90,13 @@ final class HotKeyManager {
         unregister()
         self.combo = combo
         if handler == nil {
-            var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-            InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-                HotKeyManager.shared.fired()
+            var specs = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+                         EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
+            InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+                if GetEventKind(event) == UInt32(kEventHotKeyPressed) { HotKeyManager.shared.pressed() }
+                else { HotKeyManager.shared.released() }
                 return noErr
-            }, 1, &spec, nil, &handler)
+            }, 2, &specs, nil, &handler)
         }
         let id = EventHotKeyID(signature: OSType(0x5044_4144), id: 1) // "PDAD"
         RegisterEventHotKey(combo.keyCode, combo.carbonModifiers, id, GetApplicationEventTarget(), 0, &ref)
@@ -105,10 +107,17 @@ final class HotKeyManager {
         ref = nil
     }
 
-    private func fired() {
+    /// Held keys auto-repeat the "pressed" event; one physical press must toggle exactly once.
+    private var isDown = false
+
+    private func pressed() {
+        guard !isDown else { return }
         guard let combo, combo.sidesMatchCurrentState() else { return }
+        isDown = true
         DispatchQueue.main.async { self.onPress?() }
     }
+
+    private func released() { isDown = false }
 }
 
 /// Settings control: click, then press the new shortcut. Escape cancels.

@@ -91,7 +91,7 @@ final class PromptPanelController: NSObject, NSWindowDelegate {
         textView.onCancel = { [weak self] in self?.hide() }
         let root = PromptView(model: model, textView: textView,
                               submit: { [weak self] in self?.submit() },
-                              openSettings: { [weak self] in self?.hide(); self?.onOpenSettings?() },
+                              openSettings: { [weak self] in self?.hide(restoreFocus: false); self?.onOpenSettings?() },
                               closeSearch: { [weak self] in self?.closeSearch() })
         let host = NSHostingView(rootView: root)
         panel.contentView = host
@@ -143,30 +143,51 @@ final class PromptPanelController: NSObject, NSWindowDelegate {
             let size = panel.frame.size
             panel.setFrameOrigin(NSPoint(x: f.midX - size.width / 2, y: f.minY + f.height * 0.62))
         }
+        // Become the active app while the box is up, so keyboard focus can be handed back
+        // cleanly when it closes (a key panel in an inactive app keeps the keyboard).
+        previousApp = NSWorkspace.shared.frontmostApplication
+        if previousApp?.processIdentifier == ProcessInfo.processInfo.processIdentifier { previousApp = nil }
+        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(textView)
         textView.selectAll(nil)
     }
 
-    func hide() {
+    private var previousApp: NSRunningApplication?
+
+    /// Closes the box and gives the keyboard back to the app you were in.
+    func hide(restoreFocus: Bool = true) {
         model.text = textView.string
         model.chooser = nil
+        guard panel.isVisible else { return }
         panel.orderOut(nil)
+        guard restoreFocus else { return }
+        let previous = previousApp
+        previousApp = nil
+        // Hand activation (and the keyboard) straight back. Not NSApp.hide: that would also
+        // hide the "Sending…/Sent" pill, which is one of this app's windows.
+        if let previous, !previous.isTerminated {
+            NSApp.yieldActivation(to: previous)
+            previous.activate()
+        } else {
+            NSApp.deactivate()
+        }
     }
 
     func windowDidResignKey(_ notification: Notification) {
         // Clicking anywhere else dismisses the box; the draft is kept for next time.
-        if panel.attachedSheet == nil && NSApp.modalWindow == nil { hide() }
+        // (Not when the box itself is opening something, like Settings.)
+        if panel.isVisible && panel.attachedSheet == nil && NSApp.modalWindow == nil { hide() }
     }
 
     private func submit() {
         let text = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !model.folder.isEmpty else { NSSound.beep(); return }
+        guard !text.isEmpty, !model.folder.isEmpty else { return }
         onSend?(text, model.target, model.folder, model.pin && model.target.canPin, model.model)
         sentLastTime = true
         textView.string = ""
         model.text = ""
-        panel.orderOut(nil)
+        hide()
     }
 }
 
