@@ -1,0 +1,225 @@
+import AppKit
+import ServiceManagement
+import SwiftUI
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var statusItem: NSStatusItem!
+    private let prompt = PromptPanelController()
+    private var settingsWindow: NSWindow?
+    /// Senders still working on a first turn; kept alive until they finish.
+    private var inFlight: [ObjectIdentifier: AnyObject] = [:]
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.button?.image = NSImage(systemSymbolName: "paperplane", accessibilityDescription: "Prompt Dadi")
+        rebuildMenu()
+
+        prompt.onSend = { [weak self] in self?.send($0, to: $1, in: $2, pin: $3) }
+        prompt.onOpenSettings = { [weak self] in self?.openSettings() }
+
+        HotKeyManager.shared.onPress = { [weak self] in self?.prompt.toggle() }
+        HotKeyManager.shared.register(AppSettings.shared.hotKey)
+        Notifier.requestPermission()
+
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil,
+                                               queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rebuildMenu() }
+        }
+    }
+
+    private func rebuildMenu() {
+        let menu = NSMenu()
+        let open = NSMenuItem(title: "New Prompt  (\(AppSettings.shared.hotKey.display))",
+                              action: #selector(showPrompt), keyEquivalent: "")
+        menu.addItem(open)
+        menu.addItem(NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ","))
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Quit Prompt Dadi", action: #selector(quit), keyEquivalent: "q"))
+        menu.items.forEach { $0.target = self }
+        statusItem.menu = menu
+    }
+
+    @objc private func showPrompt() { prompt.show() }
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    @objc func openSettings() {
+        if settingsWindow == nil {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
+            w.title = "Prompt Dadi Settings"
+            w.styleMask = [.titled, .closable]
+            w.isReleasedWhenClosed = false
+            settingsWindow = w
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.center()
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    private func send(_ text: String, to target: Target, in folder: String, pin: Bool) {
+        AppSettings.shared.markUsed(folder)
+        let name = (folder as NSString).lastPathComponent
+        Toast.shared.show("Sending to \(target.label)…", style: .working, for: 60)
+
+        let started: (Result<String, Error>) -> Void = { result in
+            DispatchQueue.main.async {
+                switch result {
+                case .success:
+                    Toast.shared.show("Sent to \(target.label) · \(name)\(pin ? " · pinned" : "")", style: .success)
+                case .failure(let error):
+                    Notifier.failed(target, prompt: text, error: error, afterStart: false)
+                }
+            }
+        }
+
+        switch target {
+        case .codex:
+            let sender = CodexSender(folder: folder)
+            let key = ObjectIdentifier(sender)
+            inFlight[key] = sender
+            sender.send(prompt: text, folder: folder, pin: pin, onStarted: { result in
+                started(result)
+                if case .failure = result { DispatchQueue.main.async { self.inFlight[key] = nil } }
+            }, onFinished: { result in
+                DispatchQueue.main.async {
+                    self.inFlight[key] = nil
+                    if case .failure(let error) = result {
+                        Notifier.failed(target, prompt: text, error: error, afterStart: true)
+                    }
+                }
+            })
+        case .claude:
+            let sender = ClaudeSender(folder: folder, prompt: text)
+            let key = ObjectIdentifier(sender)
+            inFlight[key] = sender
+            sender.send(onStarted: { result in
+                started(result)
+                if case .failure = result { DispatchQueue.main.async { self.inFlight[key] = nil } }
+            }, onFinished: { result in
+                DispatchQueue.main.async {
+                    self.inFlight[key] = nil
+                    if case .failure(let error) = result {
+                        Notifier.failed(target, prompt: text, error: error, afterStart: true)
+                    }
+                }
+            })
+        }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !inFlight.isEmpty else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "\(inFlight.count) prompt(s) still starting"
+        alert.informativeText = "Quitting now stops their first run. The threads stay in the app."
+        alert.addButton(withTitle: "Quit Anyway")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject private var settings = AppSettings.shared
+    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+
+    var body: some View {
+        Form {
+            LabeledContent("Shortcut") {
+                HotKeyRecorder(combo: $settings.hotKey)
+            }
+            LabeledContent("Projects folder") {
+                HStack {
+                    Text(settings.projectsRoot).truncationMode(.middle).lineLimit(1)
+                    Button("Choose…", action: chooseRoot)
+                }
+            }
+            Picker("Default app", selection: $settings.defaultTarget) {
+                ForEach(Target.allCases) { Text($0.label).tag($0) }
+            }
+            Toggle("Pin new Codex threads", isOn: $settings.pinByDefault)
+            Toggle("Open at login", isOn: $launchAtLogin)
+                .onChange(of: launchAtLogin) { _, on in
+                    do {
+                        if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                    } catch {
+                        launchAtLogin = SMAppService.mainApp.status == .enabled
+                    }
+                }
+            Text("Prompts run in full auto, directly in the chosen folder. Claude Code sessions can't be pinned from outside the Claude app yet.")
+                .font(.footnote).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .formStyle(.grouped)
+        .frame(width: 520)
+        .fixedSize()
+    }
+
+    private func chooseRoot() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.directoryURL = URL(fileURLWithPath: settings.projectsRoot)
+        if panel.runModal() == .OK, let url = panel.url { settings.projectsRoot = url.path }
+    }
+}
+
+/// Test hooks, no UI:
+///   PromptDadi --send codex|claude <folder> [--no-pin] <prompt>   run a sender, print what happens
+///   PromptDadi --snapshot <out.png> [codex|claude]                render the prompt box to a PNG
+@MainActor
+enum TestMode {
+    static var keep: [AnyObject] = []
+
+    static func run(_ args: [String]) -> Bool {
+        if let i = args.firstIndex(of: "--send"), args.count > i + 3 {
+            let target = Target(rawValue: args[i + 1]) ?? .codex
+            let folder = args[i + 2]
+            let pin = !args.contains("--no-pin")
+            let prompt = args.last!
+            let done: (String) -> Void = { print($0); fflush(stdout) }
+            let finished: (Result<Void, Error>) -> Void = { r in
+                switch r {
+                case .success: done("finished ok")
+                case .failure(let e): done("finished with error: \(e.localizedDescription)")
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { exit(0) }
+            }
+            let started: (Result<String, Error>) -> Void = { r in
+                switch r {
+                case .success(let id): done("started \(id)")
+                case .failure(let e): done("failed to start: \(e.localizedDescription)"); exit(1)
+                }
+            }
+            if target == .codex {
+                let s = CodexSender(folder: folder)
+                keep.append(s)
+                s.send(prompt: prompt, folder: folder, pin: pin, onStarted: started, onFinished: finished)
+            } else {
+                let s = ClaudeSender(folder: folder, prompt: prompt)
+                keep.append(s)
+                s.send(onStarted: started, onFinished: finished)
+            }
+            return true
+        }
+        if let i = args.firstIndex(of: "--snapshot"), args.count > i + 1 {
+            let c = PromptPanelController()
+            c.model.reset(keepText: false)
+            if args.count > i + 2, let t = Target(rawValue: args[i + 2]) { c.model.target = t }
+            c.snapshot(to: URL(fileURLWithPath: args[i + 1]))
+            exit(0)
+        }
+        return false
+    }
+}
+
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    if TestMode.run(CommandLine.arguments) {
+        app.setActivationPolicy(.prohibited)
+        app.run()
+    }
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.setActivationPolicy(.accessory)
+    app.run()
+}
