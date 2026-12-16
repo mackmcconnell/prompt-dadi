@@ -1,4 +1,6 @@
-# Prompt Dadi
+# Prompt Dadi 🌹
+
+![Prompt Dadi Banner](assets/prompt-dadi-banner.png)
 
 A tiny Mac menu-bar app: press a hotkey anywhere, type a prompt, hit Return, and it starts a new
 thread in the **Codex** app or a new session in the **Claude** app's Code tab, in the project
