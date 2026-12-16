@@ -11,9 +11,10 @@ final class ClaudeSender: @unchecked Sendable { // state is only touched on `que
     private var lastError = ""
     private let sessionId = UUID().uuidString.lowercased()
 
-    init(folder: String, prompt: String) {
+    init(folder: String, prompt: String, model: String) {
         process = Shell.process("claude", [
             "-p", "--session-id", sessionId,
+            "--model", model, "--effort", Models.effort,
             "--permission-mode", "bypassPermissions",
             "--output-format", "stream-json", "--verbose",
             "--", prompt,

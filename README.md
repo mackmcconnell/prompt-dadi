@@ -6,8 +6,9 @@ folder you pick, without leaving what you're doing.
 
 - Default hotkey: **left ⌃ + left ⌘ + left ⇧ + Return** (change it in Settings)
 - Return sends, Shift-Return adds a line, Esc closes (your draft is kept)
-- ⌘1 Codex, ⌘2 Claude Code, ⌘P pin on/off
-- Folders come from `~/code` (changeable), most recently used first
+- ⌘1 Codex, ⌘2 Claude Code, ⌘P pin on/off, ⌘F search folders, ⌘, Settings
+- Folders come from `~/code` (changeable), most recently used first; ⌘F fuzzy-searches them
+- Pick the model per prompt; each app's default model is saved in Settings (Codex: GPT-6.1-Sol, Claude: Opus 5.5). Thinking is always medium
 - Codex threads are pinned to the top of Pinned by default; Claude sessions can't be pinned yet
 - Prompts run in full auto, directly in the folder
 - If anything fails you get a notification and the prompt is copied to your clipboard

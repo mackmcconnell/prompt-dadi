@@ -8,6 +8,49 @@ enum Target: String, CaseIterable, Identifiable {
     var canPin: Bool { self == .codex }
 }
 
+struct ModelOption: Hashable, Identifiable {
+    let id: String      // what the CLI takes
+    let name: String    // what we show
+}
+
+/// Models to offer. Thinking level is always medium (not exposed).
+enum Models {
+    static let effort = "medium"
+    static let codexDefault = "gpt-6.1-sol"
+    static let claudeDefault = "claude-opus-5-5"
+
+    static let claude: [ModelOption] = [
+        ModelOption(id: "claude-opus-5-5", name: "Opus 5.5"),
+        ModelOption(id: "claude-fable-5-2", name: "Fable 5.2"),
+        ModelOption(id: "claude-sonnet-5-5", name: "Sonnet 5.5"),
+        ModelOption(id: "claude-haiku-5-5", name: "Haiku 5.5"),
+    ]
+
+    /// The models Codex itself lists, from its own cache (~/.codex/models_cache.json).
+    static var codex: [ModelOption] {
+        let path = (NSHomeDirectory() as NSString).appendingPathComponent(".codex/models_cache.json")
+        var found: [ModelOption] = []
+        if let data = FileManager.default.contents(atPath: path),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let models = json["models"] as? [[String: Any]] {
+            found = models.compactMap { m in
+                guard m["visibility"] as? String == "list", let slug = m["slug"] as? String else { return nil }
+                return ModelOption(id: slug, name: m["display_name"] as? String ?? slug)
+            }
+        }
+        if !found.contains(where: { $0.id == codexDefault }) {
+            found.insert(ModelOption(id: codexDefault, name: "GPT-6.1-Sol"), at: 0)
+        }
+        return found
+    }
+
+    static func options(for target: Target) -> [ModelOption] { target == .codex ? codex : claude }
+
+    static func name(_ id: String, for target: Target) -> String {
+        options(for: target).first { $0.id == id }?.name ?? id
+    }
+}
+
 /// Everything the user can change, kept in UserDefaults.
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
@@ -17,6 +60,8 @@ final class AppSettings: ObservableObject {
     @Published var projectsRoot: String { didSet { defaults.set(projectsRoot, forKey: "projectsRoot") } }
     @Published var defaultTarget: Target { didSet { defaults.set(defaultTarget.rawValue, forKey: "defaultTarget") } }
     @Published var pinByDefault: Bool { didSet { defaults.set(pinByDefault, forKey: "pinByDefault") } }
+    @Published var codexModel: String { didSet { defaults.set(codexModel, forKey: "codexModel") } }
+    @Published var claudeModel: String { didSet { defaults.set(claudeModel, forKey: "claudeModel") } }
     /// Folder paths, most recently used first.
     @Published var recentFolders: [String] { didSet { defaults.set(recentFolders, forKey: "recentFolders") } }
 
@@ -28,7 +73,11 @@ final class AppSettings: ObservableObject {
         defaultTarget = Target(rawValue: defaults.string(forKey: "defaultTarget") ?? "") ?? .codex
         pinByDefault = defaults.object(forKey: "pinByDefault") as? Bool ?? true
         recentFolders = defaults.stringArray(forKey: "recentFolders") ?? []
+        codexModel = defaults.string(forKey: "codexModel") ?? Models.codexDefault
+        claudeModel = defaults.string(forKey: "claudeModel") ?? Models.claudeDefault
     }
+
+    func defaultModel(for target: Target) -> String { target == .codex ? codexModel : claudeModel }
 
     private func save<T: Encodable>(_ value: T, _ key: String) {
         if let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: key) }

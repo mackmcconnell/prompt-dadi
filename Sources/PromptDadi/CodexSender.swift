@@ -18,7 +18,10 @@ final class CodexSender: @unchecked Sendable { // state is only touched on `queu
     private var turnWaiter: CheckedContinuation<Result<Void, Error>, Never>?
     private var stderrTail = ""
 
-    init(folder: String) {
+    private let model: String
+
+    init(folder: String, model: String) {
+        self.model = model
         process = Shell.process("codex", ["app-server"], cwd: folder)
     }
 
@@ -44,7 +47,8 @@ final class CodexSender: @unchecked Sendable { // state is only touched on `queu
                 }
 
                 let thread = try await call("thread/start", [
-                    "cwd": folder, "sandbox": "danger-full-access", "approvalPolicy": "never"])
+                    "cwd": folder, "model": model,
+                    "sandbox": "danger-full-access", "approvalPolicy": "never"])
                 guard let id = (thread["thread"] as? [String: Any])?["id"] as? String else {
                     throw SendError("Codex did not create a thread")
                 }
@@ -60,6 +64,7 @@ final class CodexSender: @unchecked Sendable { // state is only touched on `queu
                 _ = try await call("turn/start", [
                     "threadId": id,
                     "input": [["type": "text", "text": prompt]],
+                    "model": model, "effort": Models.effort,
                     "sandboxPolicy": ["type": "dangerFullAccess"],
                     "approvalPolicy": "never"])
 

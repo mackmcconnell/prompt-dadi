@@ -7,7 +7,26 @@ final class PromptModel: ObservableObject {
     @Published var target: Target = .codex
     @Published var folder = ""
     @Published var pin = true
+    /// The model picked for each app in this prompt; starts at the Settings default.
+    @Published var models: [Target: String] = [:]
+
+    var model: String {
+        get { models[target] ?? AppSettings.shared.defaultModel(for: target) }
+        set { models[target] = newValue }
+    }
     @Published var folders: [String] = []
+    @Published var searchingFolder = false
+    @Published var query = ""
+    @Published var highlighted = 0
+
+    /// Folders matching the search, best match first (ties keep most-recently-used order).
+    var matches: [String] {
+        guard !query.isEmpty else { return folders }
+        return folders.enumerated()
+            .compactMap { i, path in FuzzyMatch.score(query, (path as NSString).lastPathComponent).map { (path, $0, i) } }
+            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.2 < $1.2 }
+            .map(\.0)
+    }
 
     /// Back to the defaults from Settings; the folder stays on the most recently used one.
     func reset(keepText: Bool) {
@@ -15,9 +34,11 @@ final class PromptModel: ObservableObject {
         if !keepText { text = "" }
         target = s.defaultTarget
         pin = s.pinByDefault
+        models = [.codex: s.codexModel, .claude: s.claudeModel]
         folders = s.folders()
         if !folders.contains(folder) { folder = folders.first ?? "" }
         if !keepText, let recent = folders.first { folder = recent }
+        searchingFolder = false
     }
 }
 
@@ -31,7 +52,7 @@ final class PromptPanel: NSPanel {
 @MainActor
 final class PromptPanelController: NSObject, NSWindowDelegate {
     let model = PromptModel()
-    var onSend: ((String, Target, String, Bool) -> Void)?
+    var onSend: ((String, Target, String, Bool, String) -> Void)?
     var onOpenSettings: (() -> Void)?
     private var panel: PromptPanel!
     private let textView = SubmitTextView()
@@ -39,7 +60,7 @@ final class PromptPanelController: NSObject, NSWindowDelegate {
 
     override init() {
         super.init()
-        panel = PromptPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 200),
+        panel = PromptPanel(contentRect: NSRect(x: 0, y: 0, width: 720, height: 200),
                             styleMask: [.nonactivatingPanel, .borderless],
                             backing: .buffered, defer: false)
         panel.isOpaque = false
@@ -56,16 +77,40 @@ final class PromptPanelController: NSObject, NSWindowDelegate {
         textView.onCancel = { [weak self] in self?.hide() }
         let root = PromptView(model: model, textView: textView,
                               submit: { [weak self] in self?.submit() },
-                              openSettings: { [weak self] in self?.hide(); self?.onOpenSettings?() })
+                              openSettings: { [weak self] in self?.hide(); self?.onOpenSettings?() },
+                              closeSearch: { [weak self] in self?.closeSearch() })
         let host = NSHostingView(rootView: root)
         panel.contentView = host
         panel.setContentSize(host.fittingSize)
+        searchWatch = model.$searchingFolder.removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.fitToContent() }
+        }
+    }
+
+    private var searchWatch: Any?
+
+    /// Grow or shrink with the folder list, keeping the top edge where it is.
+    private func fitToContent() {
+        guard let host = panel.contentView else { return }
+        host.layoutSubtreeIfNeeded()
+        let size = host.fittingSize
+        var frame = panel.frame
+        frame.origin.y += frame.height - size.height
+        frame.size = size
+        panel.setFrame(frame, display: true, animate: false)
+    }
+
+    private func closeSearch() {
+        model.searchingFolder = false
+        model.query = ""
+        panel.makeFirstResponder(textView)
     }
 
     var isVisible: Bool { panel.isVisible }
 
     /// Renders the box to a PNG (for checking the layout without a screen).
     func snapshot(to url: URL) {
+        fitToContent()
         guard let view = panel.contentView else { return }
         view.layoutSubtreeIfNeeded()
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
@@ -91,6 +136,7 @@ final class PromptPanelController: NSObject, NSWindowDelegate {
 
     func hide() {
         model.text = textView.string
+        model.searchingFolder = false
         panel.orderOut(nil)
     }
 
@@ -102,7 +148,7 @@ final class PromptPanelController: NSObject, NSWindowDelegate {
     private func submit() {
         let text = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !model.folder.isEmpty else { NSSound.beep(); return }
-        onSend?(text, model.target, model.folder, model.pin && model.target.canPin)
+        onSend?(text, model.target, model.folder, model.pin && model.target.canPin, model.model)
         sentLastTime = true
         textView.string = ""
         model.text = ""
@@ -115,6 +161,7 @@ private struct PromptView: View {
     let textView: SubmitTextView
     let submit: () -> Void
     let openSettings: () -> Void
+    let closeSearch: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -129,14 +176,33 @@ private struct PromptView: View {
                 .labelsHidden()
                 .fixedSize()
 
-                Picker(selection: $model.folder) {
-                    ForEach(model.folders, id: \.self) { path in
-                        Text((path as NSString).lastPathComponent).tag(path)
+                Button(action: toggleSearch) {
+                    HStack(spacing: 4) {
+                        Text(model.folder.isEmpty ? "Choose folder" : (model.folder as NSString).lastPathComponent)
+                            .lineLimit(1)
+                        Image(systemName: model.searchingFolder ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                }
+                .buttonStyle(.borderless)
+                .help("Choose folder (⌘F)")
+                .fixedSize()
+
+                Menu {
+                    ForEach(Models.options(for: model.target)) { option in
+                        Button {
+                            model.model = option.id
+                        } label: {
+                            if option.id == model.model { Label(option.name, systemImage: "checkmark") }
+                            else { Text(option.name) }
+                        }
                     }
                 } label: {
-                    Image(systemName: "folder")
+                    Text(Models.name(model.model, for: model.target))
                 }
-                .frame(maxWidth: 220)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Model for this prompt (default is set in Settings)")
 
                 Toggle(isOn: $model.pin) {
                     Label(model.pin && model.target.canPin ? "Pinned" : "Not pinned",
@@ -151,23 +217,124 @@ private struct PromptView: View {
 
                 Button(action: openSettings) { Image(systemName: "gearshape") }
                     .buttonStyle(.borderless)
-                    .help("Settings")
+                    .help("Settings (⌘,)")
                 Button("Send ↩", action: submit)
                     .keyboardShortcut(.defaultAction)
             }
-            // Keyboard: ⌘1 Codex, ⌘2 Claude Code, ⌘P pin.
+            // Keyboard: ⌘1 Codex, ⌘2 Claude Code, ⌘P pin, ⌘F folder, ⌘, settings.
             .background {
                 Group {
                     Button("") { model.target = .codex }.keyboardShortcut("1", modifiers: .command)
                     Button("") { model.target = .claude }.keyboardShortcut("2", modifiers: .command)
                     Button("") { model.pin.toggle() }.keyboardShortcut("p", modifiers: .command)
+                    Button("", action: toggleSearch).keyboardShortcut("f", modifiers: .command)
+                    Button("", action: openSettings).keyboardShortcut(",", modifiers: .command)
                 }
                 .opacity(0)
             }
+
+            if model.searchingFolder {
+                FolderSearch(model: model, choose: choose, cancel: closeSearch)
+            }
         }
         .padding(14)
-        .frame(width: 640)
+        .frame(width: 720)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func toggleSearch() {
+        if model.searchingFolder { closeSearch(); return }
+        model.query = ""
+        model.highlighted = 0
+        model.searchingFolder = true
+    }
+
+    private func choose(_ path: String) {
+        model.folder = path
+        closeSearch()
+    }
+}
+
+/// Type to filter, ↑/↓ to move, Return to pick, Esc to go back to the prompt.
+private struct FolderSearch: View {
+    @ObservedObject var model: PromptModel
+    let choose: (String) -> Void
+    let cancel: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let matches = model.matches
+        VStack(alignment: .leading, spacing: 6) {
+            TextField("Search folders…", text: $model.query)
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .onSubmit { if model.highlighted < matches.count { choose(matches[model.highlighted]) } }
+                .onKeyPress(.downArrow) { move(1, matches.count); return .handled }
+                .onKeyPress(.upArrow) { move(-1, matches.count); return .handled }
+                .onKeyPress(.escape) { cancel(); return .handled }
+                .onChange(of: model.query) { model.highlighted = 0 }
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(matches.enumerated()), id: \.element) { i, path in
+                            Button { choose(path) } label: {
+                                HStack {
+                                    Text((path as NSString).lastPathComponent)
+                                    Spacer()
+                                    if path == model.folder {
+                                        Image(systemName: "checkmark").foregroundStyle(.secondary)
+                                    }
+                                }
+                                .padding(.horizontal, 8).padding(.vertical, 5)
+                                .contentShape(Rectangle())
+                                .background(i == model.highlighted ? Color.accentColor.opacity(0.25) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 5))
+                            }
+                            .buttonStyle(.plain)
+                            .id(path)
+                        }
+                        if matches.isEmpty {
+                            Text("No folders match").foregroundStyle(.secondary).padding(8)
+                        }
+                    }
+                }
+                .frame(height: 180)
+                .onChange(of: model.highlighted) {
+                    if model.highlighted < matches.count { proxy.scrollTo(matches[model.highlighted]) }
+                }
+            }
+        }
+        .onAppear { focused = true }
+    }
+
+    private func move(_ by: Int, _ count: Int) {
+        guard count > 0 else { return }
+        model.highlighted = min(max(model.highlighted + by, 0), count - 1)
+    }
+}
+
+/// Subsequence match: every query letter must appear in order. Scores favour the start of the
+/// name, the start of words (after - _ . space or a capital), and runs of consecutive letters.
+enum FuzzyMatch {
+    static func score(_ query: String, _ name: String) -> Int? {
+        let q = Array(query.lowercased().filter { !$0.isWhitespace })
+        let n = Array(name)
+        let lower = Array(name.lowercased())
+        guard !q.isEmpty else { return 0 }
+        var score = 0, qi = 0, last = -2
+        for (i, c) in lower.enumerated() where qi < q.count && c == q[qi] {
+            var s = 1
+            if i == 0 { s += 8 }
+            else if "-_. ".contains(n[i - 1]) || (n[i].isUppercase && n[i - 1].isLowercase) { s += 6 }
+            if i == last + 1 { s += 5 }
+            score += s
+            last = i
+            qi += 1
+        }
+        guard qi == q.count else { return nil }
+        if lower.starts(with: q) { score += 20 }
+        return score - n.count / 4
     }
 }
 

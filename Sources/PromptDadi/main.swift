@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.image = NSImage(systemSymbolName: "paperplane", accessibilityDescription: "Prompt Dadi")
         rebuildMenu()
 
-        prompt.onSend = { [weak self] in self?.send($0, to: $1, in: $2, pin: $3) }
+        prompt.onSend = { [weak self] in self?.send($0, to: $1, in: $2, pin: $3, model: $4) }
         prompt.onOpenSettings = { [weak self] in self?.openSettings() }
 
         HotKeyManager.shared.onPress = { [weak self] in self?.prompt.toggle() }
@@ -56,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
-    private func send(_ text: String, to target: Target, in folder: String, pin: Bool) {
+    private func send(_ text: String, to target: Target, in folder: String, pin: Bool, model: String) {
         AppSettings.shared.markUsed(folder)
         let name = (folder as NSString).lastPathComponent
         Toast.shared.show("Sending to \(target.label)…", style: .working, for: 60)
@@ -74,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         switch target {
         case .codex:
-            let sender = CodexSender(folder: folder)
+            let sender = CodexSender(folder: folder, model: model)
             let key = ObjectIdentifier(sender)
             inFlight[key] = sender
             sender.send(prompt: text, folder: folder, pin: pin, onStarted: { result in
@@ -89,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             })
         case .claude:
-            let sender = ClaudeSender(folder: folder, prompt: text)
+            let sender = ClaudeSender(folder: folder, prompt: text, model: model)
             let key = ObjectIdentifier(sender)
             inFlight[key] = sender
             sender.send(onStarted: { result in
@@ -136,6 +136,12 @@ struct SettingsView: View {
             Picker("Default app", selection: $settings.defaultTarget) {
                 ForEach(Target.allCases) { Text($0.label).tag($0) }
             }
+            Picker("Default Codex model", selection: $settings.codexModel) {
+                ForEach(Models.codex) { Text($0.name).tag($0.id) }
+            }
+            Picker("Default Claude model", selection: $settings.claudeModel) {
+                ForEach(Models.claude) { Text($0.name).tag($0.id) }
+            }
             Toggle("Pin new Codex threads", isOn: $settings.pinByDefault)
             Toggle("Open at login", isOn: $launchAtLogin)
                 .onChange(of: launchAtLogin) { _, on in
@@ -145,7 +151,7 @@ struct SettingsView: View {
                         launchAtLogin = SMAppService.mainApp.status == .enabled
                     }
                 }
-            Text("Prompts run in full auto, directly in the chosen folder. Claude Code sessions can't be pinned from outside the Claude app yet.")
+            Text("Prompts run in full auto with medium thinking, directly in the chosen folder. Claude Code sessions can't be pinned from outside the Claude app yet.")
                 .font(.footnote).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -165,7 +171,7 @@ struct SettingsView: View {
 
 /// Test hooks, no UI:
 ///   PromptDadi --send codex|claude <folder> [--no-pin] <prompt>   run a sender, print what happens
-///   PromptDadi --snapshot <out.png> [codex|claude]                render the prompt box to a PNG
+///   PromptDadi --snapshot <out.png> [codex|claude] [folder query]  render the prompt box to a PNG
 @MainActor
 enum TestMode {
     static var keep: [AnyObject] = []
@@ -191,11 +197,11 @@ enum TestMode {
                 }
             }
             if target == .codex {
-                let s = CodexSender(folder: folder)
+                let s = CodexSender(folder: folder, model: AppSettings.shared.codexModel)
                 keep.append(s)
                 s.send(prompt: prompt, folder: folder, pin: pin, onStarted: started, onFinished: finished)
             } else {
-                let s = ClaudeSender(folder: folder, prompt: prompt)
+                let s = ClaudeSender(folder: folder, prompt: prompt, model: AppSettings.shared.claudeModel)
                 keep.append(s)
                 s.send(onStarted: started, onFinished: finished)
             }
@@ -205,6 +211,7 @@ enum TestMode {
             let c = PromptPanelController()
             c.model.reset(keepText: false)
             if args.count > i + 2, let t = Target(rawValue: args[i + 2]) { c.model.target = t }
+            if args.count > i + 3 { c.model.searchingFolder = true; c.model.query = args[i + 3] }
             c.snapshot(to: URL(fileURLWithPath: args[i + 1]))
             exit(0)
         }
