@@ -3,10 +3,12 @@ import SQLite3
 
 /// Starts a thread in the Codex Mac app, the way the app would if you typed the prompt there.
 ///
-/// The app's own app-server has no socket, so this runs `codex app-server` on stdio. It shares
-/// ~/.codex with the app, so the thread lands in the app's own list. The first turn runs in this
-/// app-server: it has to stay up until the turn ends, then exit to release the thread's writer
-/// lock (until then the app shows the thread as "open in another app"). See NOTES.md.
+/// The app's own app-server has no socket, so this runs `codex app-server` on stdio (it shares
+/// ~/.codex with the app) just long enough to create, name, pin and configure the thread, then
+/// exits so it holds no lock on it. `codex queue` stores the prompt without running it, and the
+/// `codex://threads/wake/<id>` link makes the app resume the thread and run the prompt in its own
+/// app-server, in the background: the app never comes forward and never shows the thread as
+/// "open in another app". See NOTES.md.
 final class CodexSender: @unchecked Sendable { // state is only touched on `queue`
     private let process: Process
     private let queue = DispatchQueue(label: "promptdadi.codex")
@@ -14,8 +16,6 @@ final class CodexSender: @unchecked Sendable { // state is only touched on `queu
     private var stdin: FileHandle?
     private var nextId = 0
     private var pending: [Int: (Result<[String: Any], Error>) -> Void] = [:]
-    private var turnResult: Result<Void, Error>?
-    private var turnWaiter: CheckedContinuation<Result<Void, Error>, Never>?
     private var stderrTail = ""
 
     private let model: String
@@ -25,8 +25,8 @@ final class CodexSender: @unchecked Sendable { // state is only touched on `queu
         process = Shell.process("codex", ["app-server"], cwd: folder)
     }
 
-    /// Calls `onStarted` once the prompt is running in a new thread, and `onFinished` when the
-    /// first turn is over and the app can take the thread back.
+    /// Calls `onStarted` once the app has been handed the new thread and its prompt, then
+    /// `onFinished` straight away: the turn runs in the app, which reports its own errors.
     func send(prompt: String, folder: String, pin: Bool,
               onStarted: @escaping (Result<String, Error>) -> Void,
               onFinished: @escaping (Result<Void, Error>) -> Void) {
@@ -61,23 +61,21 @@ final class CodexSender: @unchecked Sendable { // state is only touched on `queu
                     _ = try await call("thread/section/move", move)
                 }
 
-                _ = try await call("turn/start", [
-                    "threadId": id,
-                    "input": [["type": "text", "text": prompt]],
-                    "model": model, "effort": Models.effort,
-                    "sandboxPolicy": ["type": "dangerFullAccess"],
-                    "approvalPolicy": "never"])
+                // Saved on the thread, so they apply when the app runs the prompt.
+                _ = try await call("thread/settings/update", [
+                    "threadId": id, "model": model, "effort": Models.effort,
+                    "sandboxPolicy": ["type": "dangerFullAccess"], "approvalPolicy": "never"])
 
-                // Make the app pick up the new thread, without coming to the front.
-                await MainActor.run { Shell.openInBackground(URL(string: "codex://threads/\(id)")!) }
+                // Exit before queueing: queueing here would run the prompt in this app-server.
+                await closeAndWait()
+                try await Self.queue(prompt, thread: id, folder: folder)
+                await MainActor.run { Shell.openInBackground(URL(string: "codex://threads/wake/\(id)")!) }
                 onStarted(.success(id))
-
-                let result = await waitForTurn()
-                close()
-                onFinished(result)
+                onFinished(.success(()))
             } catch {
                 close()
-                if threadId == nil { onStarted(.failure(error)) } else { onFinished(.failure(error)) }
+                onStarted(.failure(threadId == nil ? error : SendError(
+                    "\(error.localizedDescription) (an empty thread may be left in Codex)")))
             }
         }
     }
@@ -118,15 +116,6 @@ final class CodexSender: @unchecked Sendable { // state is only touched on `queu
         }
     }
 
-    /// Resolves when the first turn ends, even if it ended before anyone was waiting.
-    private func waitForTurn() async -> Result<Void, Error> {
-        await withCheckedContinuation { cont in
-            queue.async {
-                if let r = self.turnResult { cont.resume(returning: r) } else { self.turnWaiter = cont }
-            }
-        }
-    }
-
     private func handle(_ line: String) {
         guard let data = line.data(using: .utf8),
               let msg = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
@@ -145,29 +134,13 @@ final class CodexSender: @unchecked Sendable { // state is only touched on `queu
             } else {
                 write(["id": id, "error": ["code": -32601, "message": "Prompt Dadi can't answer \(method)"]])
             }
-        } else if method == "turn/completed" {
-            let turn = (msg["params"] as? [String: Any])?["turn"] as? [String: Any]
-            if turn?["status"] as? String == "failed" {
-                let error = (turn?["error"] as? [String: Any])?["message"] as? String ?? "the turn failed"
-                finishTurn(.failure(SendError("Codex: \(error)")))
-            } else {
-                finishTurn(.success(()))
-            }
         }
-    }
-
-    private func finishTurn(_ result: Result<Void, Error>) {
-        guard turnResult == nil else { return }
-        turnResult = result
-        turnWaiter?.resume(returning: result)
-        turnWaiter = nil
     }
 
     private func failAll(_ error: Error) {
         let calls = pending.values
         pending.removeAll()
         calls.forEach { $0(.failure(error)) }
-        finishTurn(.failure(error))
     }
 
     private func close() {
@@ -178,6 +151,34 @@ final class CodexSender: @unchecked Sendable { // state is only touched on `queu
         process.terminationHandler = nil
         DispatchQueue.global().asyncAfter(deadline: .now() + 10) { [process] in
             if process.isRunning { process.terminate() }
+        }
+    }
+
+    /// Closes the app-server and waits (up to 10 s, when `close` kills it) for it to exit and
+    /// release the thread.
+    private func closeAndWait() async {
+        close()
+        while process.isRunning { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
+    /// `codex queue` stores the prompt on the thread without running it.
+    private static func queue(_ prompt: String, thread: String, folder: String) async throws {
+        // `--message=` so a prompt starting with "-" isn't read as a flag.
+        let p = Shell.process("codex", ["queue", "--thread", thread, "--message=\(prompt)"], cwd: folder)
+        let err = Pipe()
+        p.standardError = err
+        p.standardOutput = FileHandle.nullDevice
+        p.standardInput = FileHandle.nullDevice
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            p.terminationHandler = { p in
+                guard p.terminationStatus != 0 else { return cont.resume() }
+                let detail = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                cont.resume(throwing: SendError("codex queue failed: \(detail.suffix(300))"))
+            }
+            do { try p.run() } catch {
+                cont.resume(throwing: SendError("Couldn't run codex queue: \(error.localizedDescription)"))
+            }
         }
     }
 

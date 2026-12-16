@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "paperplane", accessibilityDescription: "Prompt Dadi")
         rebuildMenu()
+        NSApp.mainMenu = MainMenu.make()
 
         prompt.onSend = { [weak self] in self?.send($0, to: $1, in: $2, pin: $3, model: $4) }
         prompt.onOpenSettings = { [weak self] in self?.openSettings() }
@@ -21,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         HotKeyManager.shared.onPress = { [weak self] in self?.prompt.toggle() }
         HotKeyManager.shared.register(AppSettings.shared.hotKey)
         Notifier.requestPermission()
+        ClaudeImports.shared.start()
 
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil,
                                                queue: .main) { [weak self] _ in
@@ -115,6 +117,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
         return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
+}
+
+/// Prompt Dadi lives in the status bar and never shows a menu bar, but AppKit finds the standard
+/// editing shortcuts (⌘V, ⌘C, ⌘X, ⌘A, ⌘Z, ⇧⌘Z) through the main menu: without one, text fields
+/// ignore them. This menu is never seen; it exists so those keys work in the box and Settings.
+enum MainMenu {
+    static func make() -> NSMenu {
+        let main = NSMenu()
+        main.addItem(submenu(NSMenu(title: "Prompt Dadi")))  // the first item is always the app menu
+
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+            .keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Paste and Match Style", action: #selector(NSTextView.pasteAsPlainText(_:)),
+                     keyEquivalent: "v").keyEquivalentModifierMask = [.command, .option, .shift]
+        edit.addItem(withTitle: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: "")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        main.addItem(submenu(edit))
+
+        let window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        main.addItem(submenu(window))
+        return main
+    }
+
+    private static func submenu(_ menu: NSMenu) -> NSMenuItem {
+        let item = NSMenuItem(title: menu.title, action: nil, keyEquivalent: "")
+        item.submenu = menu
+        return item
     }
 }
 

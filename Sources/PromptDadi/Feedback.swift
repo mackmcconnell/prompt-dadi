@@ -47,6 +47,7 @@ final class Toast {
         p.backgroundColor = .clear
         p.hasShadow = true
         p.ignoresMouseEvents = true
+        p.canHide = false  // stays up when closing the prompt box hides the app
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         return p
     }

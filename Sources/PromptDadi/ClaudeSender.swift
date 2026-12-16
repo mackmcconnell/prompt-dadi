@@ -1,8 +1,7 @@
-import Foundation
+import AppKit
 
 /// Runs the prompt as a Claude Code session in the background with the `claude` CLI, then hands
-/// the session to the Claude app's Code tab with its `claude://resume?session=` link, which
-/// imports a CLI session. See NOTES.md.
+/// the session to the Claude app's Code tab (see `ClaudeImports`). See NOTES.md.
 final class ClaudeSender: @unchecked Sendable { // state is only touched on `queue`
     private let process: Process
     private let queue = DispatchQueue(label: "promptdadi.claude")
@@ -46,9 +45,8 @@ final class ClaudeSender: @unchecked Sendable { // state is only touched on `que
                     onStarted(.success(self.sessionId))  // finished before saying anything
                 }
                 // Hand the session to the Claude app whatever happened, so it can be picked up there.
-                DispatchQueue.main.async {
-                    Shell.openInBackground(URL(string: "claude://resume?session=\(self.sessionId)")!)
-                }
+                let id = self.sessionId
+                Task { @MainActor in ClaudeImports.shared.add(id) }
                 onFinished(p.terminationStatus == 0 ? .success(()) : .failure(error))
             }
         }
@@ -78,5 +76,56 @@ final class ClaudeSender: @unchecked Sendable { // state is only touched on `que
     private static func text(_ msg: [String: Any]) -> String? {
         let content = (msg["message"] as? [String: Any])?["content"] as? [[String: Any]]
         return content?.compactMap { $0["text"] as? String }.joined()
+    }
+}
+
+/// Imports finished CLI sessions into the Claude app's Code tab with its
+/// `claude://resume?session=` link. The app shows and focuses its window whenever it handles
+/// that link, so a session waits here until Claude is in front anyway: right away if it already
+/// is, otherwise the next time the user switches to it. Waiting sessions survive a restart.
+@MainActor
+final class ClaudeImports {
+    static let shared = ClaudeImports()
+    private static let bundleId = "com.anthropic.claudefordesktop"
+    private static let key = "pendingClaudeImports"
+    private var observer: Any?
+
+    private var pending: [String] {
+        get { UserDefaults.standard.stringArray(forKey: Self.key) ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: Self.key) }
+    }
+
+    private var claudeInFront: Bool {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.bundleId
+    }
+
+    /// Starts watching for the user switching to Claude, and imports anything left from before.
+    func start() {
+        guard observer == nil else { return }
+        observer = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == Self.bundleId else { return }
+            MainActor.assumeIsolated { self?.flush() }
+        }
+        if claudeInFront { flush() }
+    }
+
+    func add(_ sessionId: String) {
+        pending.append(sessionId)
+        if claudeInFront { flush() }
+    }
+
+    private func flush() {
+        let ids = pending
+        guard !ids.isEmpty else { return }
+        pending = []
+        // Oldest first and a little apart, so the newest session is the one left on screen.
+        for (i, id) in ids.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 * Double(i)) {
+                NSWorkspace.shared.open(URL(string: "claude://resume?session=\(id)")!)
+            }
+        }
     }
 }

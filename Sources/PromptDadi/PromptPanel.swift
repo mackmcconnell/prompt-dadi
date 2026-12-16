@@ -92,13 +92,15 @@ final class PromptPanelController: NSObject, NSWindowDelegate {
         let root = PromptView(model: model, textView: textView,
                               submit: { [weak self] in self?.submit() },
                               openSettings: { [weak self] in self?.hide(restoreFocus: false); self?.onOpenSettings?() },
-                              closeSearch: { [weak self] in self?.closeSearch() })
+                              closeSearch: { [weak self] in self?.closeSearch() },
+                              close: { [weak self] in self?.hide() })
         let host = NSHostingView(rootView: root)
         panel.contentView = host
         panel.setContentSize(host.fittingSize)
         searchWatch = model.$chooser.removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async { self?.fitToContent() }
         }
+        watchActivations()
     }
 
     private var searchWatch: Any?
@@ -145,8 +147,14 @@ final class PromptPanelController: NSObject, NSWindowDelegate {
         }
         // Become the active app while the box is up, so keyboard focus can be handed back
         // cleanly when it closes (a key panel in an inactive app keeps the keyboard).
-        previousApp = NSWorkspace.shared.frontmostApplication
-        if previousApp?.processIdentifier == ProcessInfo.processInfo.processIdentifier { previousApp = nil }
+        // If Prompt Dadi is already frontmost (a press that lands while the last close is still
+        // handing focus back), fall back to the last other app, or closing would strand the
+        // keyboard in Prompt Dadi with no window. With Settings open, closing returns there.
+        if let front = NSWorkspace.shared.frontmostApplication, front != .current {
+            previousApp = front
+        } else {
+            previousApp = ownWindow() == nil ? lastOtherApp : nil
+        }
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(textView)
@@ -154,6 +162,25 @@ final class PromptPanelController: NSObject, NSWindowDelegate {
     }
 
     private var previousApp: NSRunningApplication?
+    /// The most recent other app to become active, kept up to date while Prompt Dadi runs.
+    private var lastOtherApp: NSRunningApplication?
+    private var activationWatch: Any?
+
+    private func watchActivations() {
+        if let front = NSWorkspace.shared.frontmostApplication, front != .current { lastOtherApp = front }
+        activationWatch = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app != .current else { return }
+            MainActor.assumeIsolated { self?.lastOtherApp = app }
+        }
+    }
+
+    /// A visible window of ours other than the box, such as Settings.
+    private func ownWindow() -> NSWindow? {
+        NSApp.windows.first { $0 !== panel && $0.isVisible && $0.canBecomeMain }
+    }
 
     /// Closes the box and gives the keyboard back to the app you were in.
     func hide(restoreFocus: Bool = true) {
@@ -164,13 +191,15 @@ final class PromptPanelController: NSObject, NSWindowDelegate {
         guard restoreFocus else { return }
         let previous = previousApp
         previousApp = nil
-        // Hand activation (and the keyboard) straight back. Not NSApp.hide: that would also
-        // hide the "Sending…/Sent" pill, which is one of this app's windows.
-        if let previous, !previous.isTerminated {
+        // Hand activation (and the keyboard) straight back. Never NSApp.deactivate(): it hands
+        // focus to no one, leaving Prompt Dadi frontmost with no window and the keyboard dead.
+        if let previous, !previous.isTerminated, previous != .current {
             NSApp.yieldActivation(to: previous)
             previous.activate()
+        } else if let window = ownWindow() {
+            window.makeKeyAndOrderFront(nil)
         } else {
-            NSApp.deactivate()
+            NSApp.hide(nil)  // the system activates the next app; the toast is exempt (canHide)
         }
     }
 
@@ -197,6 +226,7 @@ private struct PromptView: View {
     let submit: () -> Void
     let openSettings: () -> Void
     let closeSearch: () -> Void
+    let close: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -234,7 +264,7 @@ private struct PromptView: View {
                 Button("Send ↩", action: submit)
                     .keyboardShortcut(.defaultAction)
             }
-            // Keyboard: ⌘1 Codex, ⌘2 Claude Code, ⌘P pin, ⌘F folder, ⌘M model, ⌘, settings.
+            // Keyboard: ⌘1 Codex, ⌘2 Claude Code, ⌘P pin, ⌘F folder, ⌘M model, ⌘, settings, ⌘W close.
             .background {
                 Group {
                     Button("") { model.target = .codex }.keyboardShortcut("1", modifiers: .command)
@@ -243,6 +273,7 @@ private struct PromptView: View {
                     Button("") { toggle(.folder) }.keyboardShortcut("f", modifiers: .command)
                     Button("") { toggle(.model) }.keyboardShortcut("m", modifiers: .command)
                     Button("", action: openSettings).keyboardShortcut(",", modifiers: .command)
+                    Button("", action: close).keyboardShortcut("w", modifiers: .command)
                 }
                 .opacity(0)
             }
