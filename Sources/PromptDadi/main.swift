@@ -171,7 +171,7 @@ struct SettingsView: View {
 
 /// Test hooks, no UI:
 ///   PromptDadi --send codex|claude <folder> [--no-pin] <prompt>   run a sender, print what happens
-///   PromptDadi --snapshot <out.png> [codex|claude] [folder query]  render the prompt box to a PNG
+///   PromptDadi --snapshot <out.png> [codex|claude] [folder query|models]  render the prompt box to a PNG
 @MainActor
 enum TestMode {
     static var keep: [AnyObject] = []
@@ -211,7 +211,10 @@ enum TestMode {
             let c = PromptPanelController()
             c.model.reset(keepText: false)
             if args.count > i + 2, let t = Target(rawValue: args[i + 2]) { c.model.target = t }
-            if args.count > i + 3 { c.model.searchingFolder = true; c.model.query = args[i + 3] }
+            if args.count > i + 3 {
+                c.model.chooser = args[i + 3] == "models" ? .model : .folder
+                c.model.query = args[i + 3] == "models" ? "" : args[i + 3]
+            }
             c.snapshot(to: URL(fileURLWithPath: args[i + 1]))
             exit(0)
         }

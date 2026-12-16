@@ -15,15 +15,29 @@ final class PromptModel: ObservableObject {
         set { models[target] = newValue }
     }
     @Published var folders: [String] = []
-    @Published var searchingFolder = false
+    /// Which inline list is open under the controls (⌘F folders, ⌘M models), if any.
+    @Published var chooser: Chooser?
     @Published var query = ""
     @Published var highlighted = 0
 
-    /// Folders matching the search, best match first (ties keep most-recently-used order).
-    var matches: [String] {
-        guard !query.isEmpty else { return folders }
-        return folders.enumerated()
-            .compactMap { i, path in FuzzyMatch.score(query, (path as NSString).lastPathComponent).map { (path, $0, i) } }
+    enum Chooser { case folder, model }
+    struct Item: Hashable { let id: String; let label: String }
+
+    var items: [Item] {
+        switch chooser {
+        case .folder: return folders.map { Item(id: $0, label: ($0 as NSString).lastPathComponent) }
+        case .model: return Models.options(for: target).map { Item(id: $0.id, label: $0.name) }
+        case nil: return []
+        }
+    }
+
+    var selectedId: String { chooser == .model ? model : folder }
+
+    /// Items matching the search, best match first (ties keep list order, e.g. most recently used).
+    var matches: [Item] {
+        guard !query.isEmpty else { return items }
+        return items.enumerated()
+            .compactMap { i, item in FuzzyMatch.score(query, item.label).map { (item, $0, i) } }
             .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.2 < $1.2 }
             .map(\.0)
     }
@@ -38,7 +52,7 @@ final class PromptModel: ObservableObject {
         folders = s.folders()
         if !folders.contains(folder) { folder = folders.first ?? "" }
         if !keepText, let recent = folders.first { folder = recent }
-        searchingFolder = false
+        chooser = nil
     }
 }
 
@@ -82,7 +96,7 @@ final class PromptPanelController: NSObject, NSWindowDelegate {
         let host = NSHostingView(rootView: root)
         panel.contentView = host
         panel.setContentSize(host.fittingSize)
-        searchWatch = model.$searchingFolder.removeDuplicates().sink { [weak self] _ in
+        searchWatch = model.$chooser.removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async { self?.fitToContent() }
         }
     }
@@ -101,7 +115,7 @@ final class PromptPanelController: NSObject, NSWindowDelegate {
     }
 
     private func closeSearch() {
-        model.searchingFolder = false
+        model.chooser = nil
         model.query = ""
         panel.makeFirstResponder(textView)
     }
@@ -136,7 +150,7 @@ final class PromptPanelController: NSObject, NSWindowDelegate {
 
     func hide() {
         model.text = textView.string
-        model.searchingFolder = false
+        model.chooser = nil
         panel.orderOut(nil)
     }
 
@@ -176,33 +190,11 @@ private struct PromptView: View {
                 .labelsHidden()
                 .fixedSize()
 
-                Button(action: toggleSearch) {
-                    HStack(spacing: 4) {
-                        Text(model.folder.isEmpty ? "Choose folder" : (model.folder as NSString).lastPathComponent)
-                            .lineLimit(1)
-                        Image(systemName: model.searchingFolder ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                    }
-                }
-                .buttonStyle(.borderless)
-                .help("Choose folder (⌘F)")
-                .fixedSize()
-
-                Menu {
-                    ForEach(Models.options(for: model.target)) { option in
-                        Button {
-                            model.model = option.id
-                        } label: {
-                            if option.id == model.model { Label(option.name, systemImage: "checkmark") }
-                            else { Text(option.name) }
-                        }
-                    }
-                } label: {
-                    Text(Models.name(model.model, for: model.target))
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Model for this prompt (default is set in Settings)")
+                chooserButton(.folder,
+                              model.folder.isEmpty ? "Choose folder" : (model.folder as NSString).lastPathComponent,
+                              help: "Choose folder (⌘F)")
+                chooserButton(.model, Models.name(model.model, for: model.target),
+                              help: "Model for this prompt (⌘M). The default is set in Settings")
 
                 Toggle(isOn: $model.pin) {
                     Label(model.pin && model.target.canPin ? "Pinned" : "Not pinned",
@@ -221,20 +213,22 @@ private struct PromptView: View {
                 Button("Send ↩", action: submit)
                     .keyboardShortcut(.defaultAction)
             }
-            // Keyboard: ⌘1 Codex, ⌘2 Claude Code, ⌘P pin, ⌘F folder, ⌘, settings.
+            // Keyboard: ⌘1 Codex, ⌘2 Claude Code, ⌘P pin, ⌘F folder, ⌘M model, ⌘, settings.
             .background {
                 Group {
                     Button("") { model.target = .codex }.keyboardShortcut("1", modifiers: .command)
                     Button("") { model.target = .claude }.keyboardShortcut("2", modifiers: .command)
                     Button("") { model.pin.toggle() }.keyboardShortcut("p", modifiers: .command)
-                    Button("", action: toggleSearch).keyboardShortcut("f", modifiers: .command)
+                    Button("") { toggle(.folder) }.keyboardShortcut("f", modifiers: .command)
+                    Button("") { toggle(.model) }.keyboardShortcut("m", modifiers: .command)
                     Button("", action: openSettings).keyboardShortcut(",", modifiers: .command)
                 }
                 .opacity(0)
             }
 
-            if model.searchingFolder {
-                FolderSearch(model: model, choose: choose, cancel: closeSearch)
+            if let chooser = model.chooser {
+                ChooserList(model: model, choose: choose, cancel: closeSearch)
+                    .id(chooser)  // a fresh list (and focus) when switching folder ↔ model
             }
         }
         .padding(14)
@@ -242,21 +236,34 @@ private struct PromptView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
 
-    private func toggleSearch() {
-        if model.searchingFolder { closeSearch(); return }
-        model.query = ""
-        model.highlighted = 0
-        model.searchingFolder = true
+    private func chooserButton(_ kind: PromptModel.Chooser, _ title: String, help: String) -> some View {
+        Button { toggle(kind) } label: {
+            HStack(spacing: 4) {
+                Text(title).lineLimit(1)
+                Image(systemName: model.chooser == kind ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+        }
+        .buttonStyle(.borderless)
+        .help(help)
+        .fixedSize()
     }
 
-    private func choose(_ path: String) {
-        model.folder = path
+    private func toggle(_ kind: PromptModel.Chooser) {
+        if model.chooser == kind { closeSearch(); return }
+        model.query = ""
+        model.chooser = kind
+        model.highlighted = max(model.items.firstIndex { $0.id == model.selectedId } ?? 0, 0)
+    }
+
+    private func choose(_ id: String) {
+        if model.chooser == .model { model.model = id } else { model.folder = id }
         closeSearch()
     }
 }
 
 /// Type to filter, ↑/↓ to move, Return to pick, Esc to go back to the prompt.
-private struct FolderSearch: View {
+private struct ChooserList: View {
     @ObservedObject var model: PromptModel
     let choose: (String) -> Void
     let cancel: () -> Void
@@ -265,10 +272,10 @@ private struct FolderSearch: View {
     var body: some View {
         let matches = model.matches
         VStack(alignment: .leading, spacing: 6) {
-            TextField("Search folders…", text: $model.query)
+            TextField(model.chooser == .model ? "Search models…" : "Search folders…", text: $model.query)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
-                .onSubmit { if model.highlighted < matches.count { choose(matches[model.highlighted]) } }
+                .onSubmit { if model.highlighted < matches.count { choose(matches[model.highlighted].id) } }
                 .onKeyPress(.downArrow) { move(1, matches.count); return .handled }
                 .onKeyPress(.upArrow) { move(-1, matches.count); return .handled }
                 .onKeyPress(.escape) { cancel(); return .handled }
@@ -277,12 +284,12 @@ private struct FolderSearch: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
-                        ForEach(Array(matches.enumerated()), id: \.element) { i, path in
-                            Button { choose(path) } label: {
+                        ForEach(Array(matches.enumerated()), id: \.element) { i, item in
+                            Button { choose(item.id) } label: {
                                 HStack {
-                                    Text((path as NSString).lastPathComponent)
+                                    Text(item.label)
                                     Spacer()
-                                    if path == model.folder {
+                                    if item.id == model.selectedId {
                                         Image(systemName: "checkmark").foregroundStyle(.secondary)
                                     }
                                 }
@@ -292,16 +299,19 @@ private struct FolderSearch: View {
                                             in: RoundedRectangle(cornerRadius: 5))
                             }
                             .buttonStyle(.plain)
-                            .id(path)
+                            .id(item.id)
                         }
                         if matches.isEmpty {
-                            Text("No folders match").foregroundStyle(.secondary).padding(8)
+                            Text("Nothing matches").foregroundStyle(.secondary).padding(8)
                         }
                     }
                 }
-                .frame(height: 180)
+                .frame(height: min(CGFloat(max(matches.count, 1)) * 27 + 4, 180))
                 .onChange(of: model.highlighted) {
-                    if model.highlighted < matches.count { proxy.scrollTo(matches[model.highlighted]) }
+                    if model.highlighted < matches.count { proxy.scrollTo(matches[model.highlighted].id) }
+                }
+                .onAppear {
+                    if model.highlighted < matches.count { proxy.scrollTo(matches[model.highlighted].id) }
                 }
             }
         }
