@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prompt Dadi · Glacier / Graphite</title>
+<link rel="stylesheet" href="composer.css">
+<link rel="stylesheet" href="square.css">
+<body>
+<header>
+ <div class="brand">Prompt Dadi <span>Glacier / Graphite</span></div>
+ <div class="appearance" aria-label="Appearance"><button aria-pressed="true">System</button><button>Light</button><button>Dark</button><button>Compare</button></div>
+ <div class="modes" aria-label="Preview state"><button>Empty</button><button aria-pressed="true">Typing</button><button>Attachments</button></div>
+ <button id="back" hidden>All designs</button>
+</header>
+<main></main>
+<footer>Type in any panel to compare the same prompt. Click a design name to focus on it. Esc returns to the collection. Nothing is sent.</footer>
+<script>
+window.composerDesigns = [
+ ['cut','Cut','Ice blue glass and brushed charcoal'],
+ ['rule','Rule','Edge-to-edge controls and a single underline'],
+ ['press','Press','Heavy borders, solid keys and monospaced labels']
+].flatMap(([id,name,caption])=>['light','dark'].map(mode=>[id+' '+mode,name,caption]))
+</script>
+<script src="composer.js"></script>
+<script>
+const systemDark = matchMedia('(prefers-color-scheme: dark)')
+let choice = 'System'
+function applyMode(){
+ const resolved = choice==='System' ? (systemDark.matches?'Dark':'Light') : choice
+ document.body.dataset.mode=resolved
+ all('.appearance button').forEach(b=>b.setAttribute('aria-pressed',b.textContent===choice))
+ if(main.classList.contains('solo') && resolved!=='Compare'){
+  const style=main.querySelector('article:not([hidden])').classList[0]
+  focusDesign(main.querySelector('.'+style+'.'+resolved.toLowerCase()))
+ }
+}
+all('article').forEach((a,i)=>{
+ a.querySelector('small').textContent='0'+(1+Math.floor(i/2))
+ a.querySelector('h2').insertAdjacentHTML('beforeend','<b>'+(i%2?'Graphite':'Glacier')+'</b>')
+})
+all('.appearance button').forEach(b=>b.onclick=()=>{
+ choice=b.textContent
+ if(choice==='Compare') focusDesign(null)
+ applyMode()
+})
+systemDark.addEventListener('change',applyMode)
+applyMode()
+</script>
+</body>
+</html>

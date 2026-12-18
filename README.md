@@ -7,6 +7,7 @@ thread in the **Codex** app or a new session in the **Claude** app's Code tab, i
 folder you pick. You can also message your existing **Dot** conversation in ChatGPT.
 
 - Default hotkey: **left ⌃ + left ⌘ + left ⇧ + Return** (change it in Settings)
+- Paste a screenshot with **⌘V**, or use the paperclip (**⌘O**) to pick files. Add up to five per prompt and click × to remove one.
 - Return sends, Shift-Return adds a line, Esc closes (your draft is kept)
 - ⌘1 Codex, ⌘2 Claude Code, ⌘3 Dot, ⌘P pin on/off, ⌘F search folders, ⌘M pick model, ⌘, Settings
 - Folders come from `~/code` (changeable), most recently used first; ⌘F fuzzy-searches them
@@ -14,6 +15,8 @@ folder you pick. You can also message your existing **Dot** conversation in Chat
 - Codex threads are pinned to the top of Pinned by default; Claude sessions can't be pinned yet
 - Codex and Claude prompts run in full auto, directly in the folder
 - If anything fails you get a notification and the prompt is copied to your clipboard
+
+Attachments are local file paths included in the prompt. Keep picked files in place while the assistant reads them. Pasted images stay in memory until you send, then Prompt Dadi saves them as PNGs in `~/Library/Caches/PromptDadi/Attachments` and removes copies older than a week on launch. Dot gets plain paths after the message, separated by ` | ` for multiple files. It needs access to your Mac to open them.
 
 ## Message Dot (experimental)
 
@@ -54,4 +57,5 @@ How delivery works and why: see [NOTES.md](NOTES.md).
 .build/debug/PromptDadi --send codex ~/code/some-project "prompt"   # add --no-pin to skip pinning
 .build/debug/PromptDadi --send claude ~/code/some-project "prompt"
 .build/debug/PromptDadi --snapshot /tmp/panel.png codex
+.build/debug/PromptDadi --snapshot /tmp/files.png codex --files assets/prompt-dadi-icon.png README.md
 ```

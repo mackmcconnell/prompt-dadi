@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var inFlight: [ObjectIdentifier: AnyObject] = [:]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        DispatchQueue.global(qos: .utility).async { Attachment.pruneCache() }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "paperplane", accessibilityDescription: "Prompt Dadi")
         rebuildMenu()
@@ -289,10 +290,17 @@ enum TestMode {
             return true
         }
         if let i = args.firstIndex(of: "--snapshot"), args.count > i + 1 {
+            switch ProcessInfo.processInfo.environment["SNAPSHOT_APPEARANCE"] {
+            case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+            case "light": NSApp.appearance = NSAppearance(named: .aqua)
+            default: break
+            }
             let c = PromptPanelController()
             c.model.reset(keepText: false)
             if args.count > i + 2, let t = Target(rawValue: args[i + 2]) { c.model.target = t }
-            if args.count > i + 3 {
+            if args.count > i + 3, args[i + 3] == "--files" {
+                c.model.addFiles(args.dropFirst(i + 4).map { URL(fileURLWithPath: $0) })
+            } else if args.count > i + 3 {
                 c.model.chooser = args[i + 3] == "models" ? .model : .folder
                 c.model.query = args[i + 3] == "models" ? "" : args[i + 3]
             }

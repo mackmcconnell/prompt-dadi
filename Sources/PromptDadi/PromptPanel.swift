@@ -4,6 +4,42 @@ import SwiftUI
 /// What's in the prompt box right now.
 final class PromptModel: ObservableObject {
     @Published var text = ""
+    @Published private(set) var attachments: [Attachment] = []
+    @Published var attachmentError: String?
+
+    func addFiles(_ urls: [URL]) {
+        add(urls, make: Attachment.init(file:))
+    }
+
+    private func add<T>(_ inputs: [T], make: (T) throws -> Attachment) {
+        attachmentError = nil
+        for input in inputs {
+            guard attachments.count < Attachment.limit else {
+                attachmentError = "Up to \(Attachment.limit) files per prompt."
+                break
+            }
+            do { attachments.append(try make(input)) }
+            catch { attachmentError = error.localizedDescription }
+        }
+    }
+
+    func remove(_ item: Attachment) {
+        attachments.removeAll { $0.id == item.id }
+        attachmentError = nil
+    }
+
+    func paste(_ board: NSPasteboard) -> Bool {
+        if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            addFiles(urls)
+            return true
+        }
+        guard let type = board.availableType(from: SubmitTextView.imageTypes),
+              let data = board.data(forType: type) else { return false }
+        add([data], make: Attachment.init(imageData:))
+        return true
+    }
+
     @Published var target: Target = .codex
     @Published var folder = ""
     @Published var pin = true
@@ -45,8 +81,12 @@ final class PromptModel: ObservableObject {
     /// Back to the defaults from Settings; the folder stays on the most recently used one.
     func reset(keepText: Bool) {
         let s = AppSettings.shared
-        if !keepText { text = "" }
-        if !keepText || text.isEmpty { target = s.defaultTarget }
+        if !keepText {
+            text = ""
+            attachments = []
+            attachmentError = nil
+        }
+        if text.isEmpty && attachments.isEmpty { target = s.defaultTarget }
         pin = s.pinByDefault
         models = [.codex: s.codexModel, .claude: s.claudeModel]
         folders = s.folders()
@@ -87,9 +127,11 @@ final class PromptPanelController: NSObject, NSWindowDelegate {
         panel.backgroundColor = .clear
         panel.delegate = self
 
+        textView.onPaste = { [weak model] in model?.paste($0) ?? false }
         textView.onSubmit = { [weak self] in self?.submit() }
         textView.onCancel = { [weak self] in self?.hide() }
         let root = PromptView(model: model, textView: textView,
+                              pickFiles: { [weak self] in self?.pickFiles() },
                               submit: { [weak self] in self?.submit() },
                               openSettings: { [weak self] in self?.hide(restoreFocus: false); self?.onOpenSettings?() },
                               closeSearch: { [weak self] in self?.closeSearch() },
@@ -97,15 +139,15 @@ final class PromptPanelController: NSObject, NSWindowDelegate {
         let host = NSHostingView(rootView: root)
         panel.contentView = host
         panel.setContentSize(host.fittingSize)
-        searchWatch = model.$chooser.removeDuplicates().sink { [weak self] _ in
+        layoutWatch = model.$chooser.combineLatest(model.$attachments, model.$attachmentError).sink { [weak self] _ in
             DispatchQueue.main.async { self?.fitToContent() }
         }
         watchActivations()
     }
 
-    private var searchWatch: Any?
+    private var layoutWatch: Any?
 
-    /// Grow or shrink with the folder list, keeping the top edge where it is.
+    /// Grow or shrink with the chooser and attachments, keeping the top edge where it is.
     private func fitToContent() {
         guard let host = panel.contentView else { return }
         host.layoutSubtreeIfNeeded()
@@ -209,67 +251,91 @@ final class PromptPanelController: NSObject, NSWindowDelegate {
         if panel.isVisible && panel.attachedSheet == nil && NSApp.modalWindow == nil { hide() }
     }
 
+    private func pickFiles() {
+        closeSearch()
+        let picker = NSOpenPanel()
+        picker.allowsMultipleSelection = true
+        picker.canChooseDirectories = false
+        picker.prompt = "Attach"
+        picker.beginSheetModal(for: panel) { [weak self] result in
+            guard let self else { return }
+            if result == .OK { self.model.addFiles(picker.urls) }
+            self.panel.makeFirstResponder(self.textView)
+        }
+    }
+
     private func submit() {
         let text = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, model.target == .dot || !model.folder.isEmpty else { return }
-        onSend?(text, model.target, model.folder, model.pin && model.target.canPin, model.model)
+        let message: String
+        do { message = try Attachment.message(text, attachments: model.attachments, target: model.target) }
+        catch {
+            model.attachmentError = error.localizedDescription
+            return
+        }
+        onSend?(message, model.target, model.folder, model.pin && model.target.canPin, model.model)
         sentLastTime = true
         textView.string = ""
-        model.text = ""
         hide()
+        model.reset(keepText: false)
     }
 }
 
+/// Rule uses Glacier in light appearance and Graphite in dark appearance.
+private struct RulePalette {
+    let dark: Bool
+    var surface: Color { dark ? Color(white: 0.15) : Color(red: 0.965, green: 0.984, blue: 1) }
+    var toolbar: Color { dark ? Color(white: 0.13) : Color(red: 0.92, green: 0.95, blue: 0.98) }
+    var line: Color { dark ? Color(white: 0.33) : Color(red: 0.60, green: 0.69, blue: 0.77) }
+    var ink: Color { dark ? Color(white: 0.95) : Color(red: 0.10, green: 0.17, blue: 0.24) }
+    var accent: Color { dark ? Color(red: 1, green: 0.70, blue: 0.32) : Color(red: 0.03, green: 0.39, blue: 0.86) }
+    var selected: Color { dark ? accent : Color(red: 0.02, green: 0.31, blue: 0.67) }
+}
+
 private struct PromptView: View {
+    @Environment(\.colorScheme) private var scheme
+    private var palette: RulePalette { RulePalette(dark: scheme == .dark) }
+    private var divider: some View { palette.line.frame(width: 1) }
+
     @ObservedObject var model: PromptModel
     let textView: SubmitTextView
+    let pickFiles: () -> Void
     let submit: () -> Void
     let openSettings: () -> Void
     let closeSearch: () -> Void
     let close: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            PromptEditor(textView: textView)
-                .frame(height: 96)
+        VStack(alignment: .leading, spacing: 0) {
+            PromptEditor(textView: textView, palette: palette)
+                .frame(height: 92)
+                .padding(12)
 
-            HStack(spacing: 10) {
-                Picker("", selection: $model.target) {
-                    ForEach(Target.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-
-                if model.target == .dot {
-                    Text("Existing Dot conversation in ChatGPT")
-                        .font(.callout).foregroundStyle(.secondary)
-                } else {
-                    chooserButton(.folder,
-                                  model.folder.isEmpty ? "Choose folder" : (model.folder as NSString).lastPathComponent,
-                                  help: "Choose folder (⌘F)")
-                    chooserButton(.model, Models.name(model.model, for: model.target),
-                                  help: "Model for this prompt (⌘M). The default is set in Settings")
-
-                    Toggle(isOn: $model.pin) {
-                        Label(model.pin && model.target.canPin ? "Pinned" : "Not pinned",
-                              systemImage: model.pin && model.target.canPin ? "pin.fill" : "pin.slash")
+            if !model.attachments.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(model.attachments) { item in
+                        AttachmentTile(item: item) { model.remove(item) }
                     }
-                    .labelStyle(.iconOnly)
-                    .toggleStyle(.button)
-                    .disabled(!model.target.canPin)
-                    .help(model.target.canPin ? "Pin the new thread in Codex (⌘P)"
-                                              : "The Claude app can't pin sessions from outside yet")
+                    Text("\(model.attachments.count)/\(Attachment.limit)")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if model.target == .dot {
+                        Text("Local paths only. Dot may need Mac access.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
-
-                Spacer()
-
-                Button(action: openSettings) { Image(systemName: "gearshape") }
-                    .buttonStyle(.borderless)
-                    .help("Settings (⌘,)")
-                Button("Send ↩", action: submit)
-                    .keyboardShortcut(.defaultAction)
+                .padding(.horizontal, 18).padding(.bottom, 12)
             }
+            if let error = model.attachmentError {
+                Text(error).font(.callout).foregroundStyle(.red).lineLimit(1)
+                    .padding(.horizontal, 18).padding(.bottom, 10)
+            }
+
+            palette.line.frame(height: 1)
+            toolbar
+                .frame(height: 44)
+                .font(.system(size: 13, weight: .medium))
+                .buttonStyle(.plain)
+                .background(palette.toolbar)
             .onChange(of: model.target) { _, target in
                 if target == .dot, model.chooser != nil { closeSearch() }
             }
@@ -290,23 +356,93 @@ private struct PromptView: View {
 
             if let chooser = model.chooser {
                 ChooserList(model: model, choose: choose, cancel: closeSearch)
+                    .padding(12)
+                    .overlay(alignment: .top) { palette.line.frame(height: 1) }
                     .id(chooser)  // a fresh list (and focus) when switching folder ↔ model
             }
         }
-        .padding(14)
         .frame(width: 720)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .foregroundStyle(palette.ink)
+        .background(palette.surface)
+        .border(palette.line)
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 0) {
+            ForEach(Target.allCases) { target in
+                let selected = model.target == target
+                Button { model.target = target } label: {
+                    Text(target.label)
+                        .padding(.horizontal, 13)
+                        .frame(maxHeight: .infinity)
+                        .foregroundStyle(selected ? palette.selected : palette.ink)
+                        .overlay(alignment: .bottom) {
+                            if selected { palette.accent.frame(height: 3) }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            divider
+            if model.target == .dot {
+                Text("Existing Dot conversation in ChatGPT")
+                    .font(.callout).foregroundStyle(.secondary).padding(.leading, 14)
+            } else {
+                HStack(spacing: 16) {
+                    chooserButton(.folder,
+                                  model.folder.isEmpty ? "Choose folder" : (model.folder as NSString).lastPathComponent,
+                                  help: "Choose folder (⌘F)")
+                    chooserButton(.model, Models.name(model.model, for: model.target),
+                                  help: "Model for this prompt (⌘M). The default is set in Settings")
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .padding(.horizontal, 14)
+                divider
+                let pinned = model.pin && model.target.canPin
+                Button { model.pin.toggle() } label: {
+                    toolIcon(pinned ? "pin.fill" : "pin.slash")
+                        .foregroundStyle(pinned ? palette.accent : palette.ink)
+                }
+                .accessibilityLabel(pinned ? "Unpin thread" : "Pin thread")
+                .disabled(!model.target.canPin)
+                .help(model.target.canPin ? "Pin the new thread in Codex (⌘P)"
+                                          : "The Claude app can't pin sessions from outside yet")
+                divider
+            }
+            Spacer(minLength: 0)
+            divider
+            Button(action: pickFiles) { toolIcon("paperclip") }
+                .keyboardShortcut("o")
+                .disabled(model.attachments.count >= Attachment.limit)
+                .help("Attach files (⌘O)")
+            divider
+            Button(action: openSettings) { toolIcon("gearshape") }
+                .help("Settings (⌘,)")
+            Button(action: submit) {
+                Text("Send ↩").fontWeight(.semibold)
+                    .frame(width: 89, height: 44)
+                    .foregroundStyle(palette.dark ? Color.black : Color.white)
+                    .background(palette.accent)
+            }
+            .keyboardShortcut(.defaultAction)
+        }
+    }
+
+    private func toolIcon(_ name: String) -> some View {
+        Image(systemName: name).font(.system(size: 15))
+            .frame(width: 41, height: 44).contentShape(Rectangle())
     }
 
     private func chooserButton(_ kind: PromptModel.Chooser, _ title: String, help: String) -> some View {
         Button { toggle(kind) } label: {
             HStack(spacing: 4) {
-                Text(title).lineLimit(1)
+                Text(title).lineLimit(1).truncationMode(.middle)
                 Image(systemName: model.chooser == kind ? "chevron.up" : "chevron.down")
                     .font(.system(size: 10, weight: .semibold))
             }
+            .frame(height: 44).contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
         .help(help)
     }
 
@@ -324,6 +460,38 @@ private struct PromptView: View {
     }
 }
 
+private struct AttachmentTile: View {
+    let item: Attachment
+    let remove: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Group {
+                if let preview = item.preview {
+                    Image(nsImage: preview).resizable().scaledToFill()
+                } else {
+                    VStack(spacing: 2) {
+                        Image(systemName: "doc")
+                        Text(item.name).font(.caption2).lineLimit(1).truncationMode(.middle)
+                    }.padding(.horizontal, 4)
+                }
+            }
+            .frame(width: 78, height: 46)
+            .background(.quaternary)
+            .clipped()
+            .help(item.name)
+
+            Button(action: remove) {
+                Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white).frame(width: 17, height: 17).background(.black.opacity(0.75))
+                    .padding(2)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove \(item.name)")
+        }
+    }
+}
+
 /// Type to filter, ↑/↓ to move, Return to pick, Esc to go back to the prompt.
 private struct ChooserList: View {
     @ObservedObject var model: PromptModel
@@ -335,7 +503,7 @@ private struct ChooserList: View {
         let matches = model.matches
         VStack(alignment: .leading, spacing: 6) {
             TextField(model.chooser == .model ? "Search models…" : "Search folders…", text: $model.query)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain).padding(7).border(.secondary.opacity(0.45))
                 .focused($focused)
                 .onSubmit { if model.highlighted < matches.count { choose(matches[model.highlighted].id) } }
                 .onKeyPress(.downArrow) { move(1, matches.count); return .handled }
@@ -358,7 +526,7 @@ private struct ChooserList: View {
                                 .padding(.horizontal, 8).padding(.vertical, 5)
                                 .contentShape(Rectangle())
                                 .background(i == model.highlighted ? Color.accentColor.opacity(0.25) : .clear,
-                                            in: RoundedRectangle(cornerRadius: 5))
+                                            in: Rectangle())
                             }
                             .buttonStyle(.plain)
                             .id(item.id)
@@ -412,6 +580,19 @@ enum FuzzyMatch {
 
 /// Text view where Return sends, Shift-Return adds a line, and Escape closes.
 final class SubmitTextView: NSTextView {
+    nonisolated static let imageTypes: [NSPasteboard.PasteboardType] = [.png, .tiff, .init("public.jpeg"), .init("public.heic"), .init("com.compuserve.gif")]
+    var onPaste: ((NSPasteboard) -> Bool)?
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(paste(_:)),
+           NSPasteboard.general.availableType(from: [.fileURL] + Self.imageTypes) != nil { return true }
+        return super.validateMenuItem(menuItem)
+    }
+
+    override func paste(_ sender: Any?) {
+        if onPaste?(.general) != true { super.paste(sender) }
+    }
+
     var onSubmit: (() -> Void)?
     var onCancel: (() -> Void)?
 
@@ -425,7 +606,7 @@ final class SubmitTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard string.isEmpty else { return }
-        let attrs: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.placeholderTextColor,
+        let attrs: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.secondaryLabelColor,
                                                     .font: font ?? .systemFont(ofSize: 15)]
         ("Ask Codex, Claude or Dot…  (↩ send · ⇧↩ new line · esc close)" as NSString)
             .draw(at: NSPoint(x: textContainerInset.width + 5, y: textContainerInset.height), withAttributes: attrs)
@@ -440,6 +621,8 @@ final class SubmitTextView: NSTextView {
 private struct PromptEditor: NSViewRepresentable {
     let textView: SubmitTextView
 
+    let palette: RulePalette
+
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
@@ -448,7 +631,7 @@ private struct PromptEditor: NSViewRepresentable {
         textView.isRichText = false
         textView.allowsUndo = true
         textView.drawsBackground = false
-        textView.font = .systemFont(ofSize: 15)
+        textView.font = .systemFont(ofSize: 16)
         textView.textContainerInset = NSSize(width: 2, height: 4)
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
@@ -459,5 +642,9 @@ private struct PromptEditor: NSViewRepresentable {
         return scroll
     }
 
-    func updateNSView(_ nsView: NSScrollView, context: Context) {}
+    func updateNSView(_ nsView: NSScrollView, context: Context) {
+        let ink = NSColor(palette.ink)
+        if textView.textColor != ink { textView.textColor = ink }
+        textView.insertionPointColor = NSColor(palette.accent)
+    }
 }

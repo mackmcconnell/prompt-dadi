@@ -55,16 +55,15 @@ final class CodexSender: @unchecked Sendable { // state is only touched on `queu
                 threadId = id
                 _ = try await call("thread/name/set", ["threadId": id, "name": Self.title(for: prompt)])
 
-                if let pinnedId {
-                    var move: [String: Any] = ["threadId": id, "sectionId": pinnedId]
-                    if let top = Self.topPinnedThread(section: pinnedId) { move["beforeThreadId"] = top }
-                    _ = try await call("thread/section/move", move)
-                }
-
                 // Saved on the thread, so they apply when the app runs the prompt.
                 _ = try await call("thread/settings/update", [
                     "threadId": id, "model": model, "effort": Models.effort,
                     "sandboxPolicy": ["type": "dangerFullAccess"], "approvalPolicy": "never"])
+
+                if let pinnedId {
+                    try await Self.pinThread(id, section: pinnedId, top: Self.topPinnedThread(section: pinnedId),
+                                             request: call)
+                }
 
                 // Exit before queueing: queueing here would run the prompt in this app-server.
                 await closeAndWait()
@@ -78,6 +77,22 @@ final class CodexSender: @unchecked Sendable { // state is only touched on `queu
                     "\(error.localizedDescription) (an empty thread may be left in Codex)")))
             }
         }
+    }
+
+    // A move returns an empty response. Confirm membership before queueing the
+    // prompt so a retry can never submit a second turn.
+    static func pinThread(_ id: String, section: String, top: String?,
+                          request: (String, [String: Any]) async throws -> [String: Any]) async throws {
+        var move: [String: Any] = ["threadId": id, "sectionId": section]
+        if let top, top != id { move["beforeThreadId"] = top }
+        for _ in 0..<2 {
+            _ = try await request("thread/section/move", move)
+            let result = try await request("thread/read", ["threadId": id, "includeTurns": false])
+            let thread = result["thread"] as? [String: Any]
+            let actual = thread?["section"] as? [String: Any]
+            if actual?["id"] as? String == section { return }
+        }
+        throw SendError("Codex didn’t confirm the pin. The prompt wasn’t queued.")
     }
 
     // MARK: JSON-RPC over stdio

@@ -163,11 +163,11 @@ final class DotSender: @unchecked Sendable {
                 || (field.value == "" && AXUIElementSetAttributeValue(field, "AXValue" as CFString, prompt as CFString) == .success)
         else { throw SendError("ChatGPT didn’t allow editing the Dot input.") }
 
-        Thread.sleep(forTimeInterval: 0.3)
-        guard field.value == prompt, let button = try sendButton(near: field),
-              matches(field, name: name), field.value == prompt,
-              AXUIElementPerformAction(button, "AXPress" as CFString) == .success else {
-            throw SendError("Check the Dot draft. Prompt Dadi couldn’t verify the message and Send button.")
+        // The native composer updates the draft and enables Send independently.
+        // Only poll before pressing. A failed AXPress may still have submitted.
+        let button = try waitForSend(field: field, name: name, prompt: prompt)
+        guard AXUIElementPerformAction(button, "AXPress" as CFString) == .success else {
+            throw SendError("Dot didn’t confirm the Send press. Check the conversation before resending.")
         }
         for _ in 0..<20 {
             Thread.sleep(forTimeInterval: 0.1)
@@ -177,6 +177,22 @@ final class DotSender: @unchecked Sendable {
             }
         }
         throw SendError("Delivery uncertain. Check Dot before resending.")
+    }
+
+    private func waitForSend(field: AXUIElement, name: String, prompt: String) throws -> AXUIElement {
+        let until = min(deadline, Date().addingTimeInterval(3))
+        repeat {
+            Thread.sleep(forTimeInterval: 0.1)
+            guard field.value == prompt, matches(field, name: name),
+                  let button = try sendButton(near: field),
+                  button.attribute("AXEnabled") as? Bool == true else { continue }
+            guard field.value == prompt, matches(field, name: name) else { break }
+            return button
+        } while Date() < until
+        if field.value != prompt {
+            throw SendError("Dot’s draft differs from the prompt. Review the draft before sending.")
+        }
+        throw SendError("Dot’s Send button or conversation couldn’t be verified. Review the draft.")
     }
 
     private func menuItem(_ app: AXUIElement) -> AXUIElement? {
