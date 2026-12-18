@@ -9,6 +9,7 @@ let package = Package(
             name: "PromptDadi",
             path: "Sources/PromptDadi",
             linkerSettings: [.linkedFramework("Carbon")]
-        )
+        ),
+        .testTarget(name: "PromptDadiTests", dependencies: ["PromptDadi"])
     ]
 )

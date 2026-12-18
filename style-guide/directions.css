@@ -1,0 +1,72 @@
+@font-face{font-family:Pinyon;src:url(fonts/pinyon.ttf)}
+@font-face{font-family:Bodoni;src:url(fonts/bodoni.ttf)}
+@font-face{font-family:Bodoni;src:url(fonts/bodoni-italic.ttf);font-style:italic}
+@font-face{font-family:Space;src:url(fonts/space.ttf)}
+@font-face{font-family:Space;src:url(fonts/space-semibold.ttf);font-weight:600}
+@font-face{font-family:Garamond;src:url(fonts/cormorantgaramond.ttf)}
+@font-face{font-family:Shrikhand;src:url(fonts/shrikhand.ttf)}
+@font-face{font-family:Pacifico;src:url(fonts/pacifico.ttf)}
+*{box-sizing:border-box}
+body{margin:0;background:#170e20;color:#fff9ed;font:16px/1.5 Space,sans-serif}
+a{color:inherit;text-decoration:none}
+header,.bar{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #ffffff40;padding:1.1rem 0;margin:0 5vw}
+.micro,header,small{font:600 clamp(11px,.84vw,16px)/1.4 Space,sans-serif;text-transform:uppercase;letter-spacing:.14em}
+header span{color:#e1baff}
+.brand{font:2rem Pinyon;text-transform:none;letter-spacing:0}
+h1,h2,p{margin:0;font-weight:400}
+h1{font:4.7vw/1.2 Bodoni;text-align:center;margin:2.6vw 0 3vw;letter-spacing:-.055em}
+i,small,nav h2 span{color:#ffa4cf}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:2.3vw;margin:0 5vw 5vw}
+nav h2{font:2.25vw Bodoni;letter-spacing:-.045em;margin:1.3vw 0 .5vw;display:flex;align-items:center;gap:1vw}
+nav h2 span{margin-left:auto;font:1.8vw Space}
+nav p{color:#e4d9ea;font-size:clamp(14px,1.15vw,23px);max-width:39ch}
+nav a:hover .poster,nav a:focus-visible .poster{outline:2px solid #ffa4cf;outline-offset:5px}
+.siren{--bg:linear-gradient(125deg,#fff6eb,#bef5ee 63%,#c9c5e1);--fg:#003f49;--accent:#be1130}
+.velvet{--bg:radial-gradient(ellipse at right,#4c0712,#210509);--fg:#fff0d7;--accent:#e7bc78}
+.acid{--bg:#ffeb00;--fg:#420658;--accent:#420658}
+.poster{position:relative;aspect-ratio:4/5;background-size:cover;background-position:center;color:var(--fg);text-align:center;container-type:inline-size;box-shadow:0 1vw 2.8vw #12051430}
+.poster>*{position:absolute;width:100%;white-space:nowrap}
+.poster .headline,.poster .subtitle{text-transform:none;letter-spacing:normal}
+.by,.date{font-size:2.55cqw;letter-spacing:.15em;top:4.8%}
+.date{top:auto;bottom:3%;font-size:3.1cqw;color:white;text-shadow:0 1px 4px #000}
+.siren .date{color:#003f49;background:#ffffffbf;text-shadow:none;padding:1.1% 0}
+.headline{top:10%;font:17cqw/1.12 Pinyon}
+.subtitle{top:25%;font:italic 7cqw/1.15 Bodoni}
+.velvet .headline{font:600 10.2cqw/1.2 Garamond;text-transform:uppercase;top:10%;letter-spacing:.035em}
+.velvet .subtitle{font:8.5cqw/1.2 Pinyon;top:20%;color:#ffe097;text-shadow:0 1px 5px #240000,0 0 12px #240000}
+.velvet .by{color:#e7bc78}
+.acid .headline{font:14.5cqw/1.1 Shrikhand;letter-spacing:-.04em;text-shadow:.55cqw .75cqw #ff1289}
+.acid .subtitle{font:6cqw/1.4 Pacifico;top:23%}
+.acid .date{bottom:2.1%}
+section{background:var(--bg);color:var(--fg);padding:1vw 0 6vw;--line:1px solid color-mix(in srgb,currentColor 32%,transparent)}
+.bar{border-bottom:var(--line);padding-block:1.5rem}
+.layout{display:grid;grid-template-columns:1.15fr 1fr;gap:7vw;align-items:center;margin:4vw 6vw 0}
+.sheet{container-type:inline-size}
+.sheet h2{font:7.8cqw/1.15 Bodoni;letter-spacing:-.045em}
+.sheet p{font-size:clamp(15px,2.85cqw,25px);margin:1em 0 1.5em;max-width:55ch}
+.row{border-top:var(--line);padding:3cqw 0}
+.row .micro:first-child{margin-bottom:1.4cqw}
+.row .headline,.row .subtitle{color:var(--accent);text-shadow:none}
+.acid .row .headline{text-shadow:.5cqw .6cqw #ff1289}
+.venue{font-size:5cqw}
+.palette{display:grid;grid-template-columns:repeat(6,1fr);gap:1cqw;margin-top:2cqw;font-size:clamp(11px,2.2cqw,20px)}
+.ink{height:10cqw;border:var(--line);margin-bottom:1cqw}
+.siren .ink{border-radius:100%}
+.velvet .ink{border-radius:50% 50% 0 0}
+code{display:block;font:inherit;user-select:all}
+.use{text-align:center;margin-top:1.3em;letter-spacing:.09em}
+@media(max-width:850px){
+  header span{display:none}
+  header,.bar{font-size:10px}
+  .brand{font-size:25px}
+  h1{font-size:8vw;margin:8vw 0}
+  nav,.layout{grid-template-columns:1fr;gap:10vw;margin:0 7vw 10vw}
+  nav h2{font-size:7vw;gap:3vw;margin:4vw 0 2vw}
+  nav h2 span{font-size:6vw}
+  nav p{font-size:16px}
+  .layout{margin:8vw 7vw}
+  .palette{grid-template-columns:repeat(3,1fr);gap:3cqw;font-size:13px}
+  .ink{height:16cqw}
+  .row{padding:5cqw 0}
+}
+.siren .poster .subtitle{top:23%;font-size:6.5cqw}

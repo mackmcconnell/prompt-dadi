@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prompt Dadi ✦ Three rose studies</title>
+<link rel="stylesheet" href="directions.css">
+<header id="compare">
+  <a href="index.html" class="brand">Prompt Dadi</a>
+  <span>Visual studies &nbsp; ✦ &nbsp; 01–03</span>
+  <a href="index.html">Original guide ↗</a>
+</header>
+<main>
+  <h1>Three ways to wear a <i>rose.</i></h1>
+  <nav aria-label="Compare poster studies"></nav>
+  <div id="guides"></div>
+</main>
+<script>
+const studies = [
+  {
+    id:'siren', name:'Siren Glass', title:'Sea glass and silver light',
+    description:'A glass rose, a pearl shell and the shimmer of a sunlit pool.',
+    direction:'Let the red glass catch the light. Repeat its curves in the shell and the lettering. Keep the water pale behind the title so the fine strokes stay crisp.',
+    use:'Dream pop · Beach stages · Summer nights',
+    fonts:['Pinyon Script','Bodoni Moda Italic'],
+    colors:['Ruby D61939','Nacre FFF6EB','Seafoam BEF5EE','Lagoon 5BDBDB','Silver C9C5E1','Deep sea 003F49']
+  },
+  {
+    id:'velvet', name:'Velvet Nocturne', title:'An opera in miniature',
+    description:'Wine-dark velvet, gilded thorns and a single scarlet spotlight.',
+    direction:'Frame the bloom with a pair of gold vines. Set the artist in ivory capitals and draw the tour name underneath like a signature. Reserve gold for fine lines and small details.',
+    use:'Chamber pop · Theater shows · Winter galas',
+    fonts:['Cormorant Garamond','Pinyon Script'],
+    colors:['Oxblood 4C0712','Velvet 880F1B','Scarlet D52B20','Gilt E7BC78','Ivory FFF0D7','Port 210509']
+  },
+  {
+    id:'acid', name:'Acid Bloom', title:'A wall of sound in ink',
+    description:'Hot pink petals, citrus waves and the punch of a gig flyer.',
+    direction:'Build the rose from flat bands of ink. Echo the petals in the heavy curves of the headline. Let the pink shadow slip a little out of register and keep the venue in sharp white type.',
+    use:'Psych rock · Record sleeves · Festival bills',
+    fonts:['Shrikhand','Pacifico'],
+    colors:['Lemon FFEB00','Tangerine FF7800','Poppy FF3419','Hot pink FF1289','Ultraviolet 7615EA','Grape 420658']
+  }
+]
+function poster(s) {
+  return `<div class="poster micro" style="background-image:url(${s.id}.png)">
+    <div class="by">✦ &nbsp; Prompt Dadi presents &nbsp; ✦</div>
+    <div class="headline">Velvet Rose</div>
+    <div class="subtitle">Midnight Bloom</div>
+    <div class="date">Live at the Riviera &nbsp; ✦ &nbsp; June 21</div>
+  </div>`
+}
+for (const [i,s] of studies.entries()) {
+  const num = '0'+(i+1)
+  const colors = s.colors.map(value => {
+    const [name,hex] = value.split(/ (?=[A-F0-9]{6}$)/)
+    return `<div><div class="ink" style="background:#${hex}"></div>${name}<code>#${hex}</code></div>`
+  }).join('')
+  document.querySelector('nav').insertAdjacentHTML('beforeend',`
+    <a href="#${s.id}" class="${s.id}">
+      ${poster(s)}
+      <h2><small>${num}</small> ${s.name} <span>↘</span></h2>
+      <p>${s.description}</p>
+    </a>`)
+  document.querySelector('#guides').insertAdjacentHTML('beforeend',`
+    <section id="${s.id}" class="${s.id}">
+      <div class="bar micro"><span>${num} &nbsp; ✦ &nbsp; ${s.name}</span><a href="#compare">Compare all ↑</a></div>
+      <div class="layout">
+        <div class="sheet">
+          <h2>${s.title}</h2>
+          <p>${s.direction}</p>
+          <div class="row"><div class="micro">H1 &nbsp; / &nbsp; ${s.fonts[0]}</div><div class="headline">Velvet Rose</div></div>
+          <div class="row"><div class="micro">H2 &nbsp; / &nbsp; ${s.fonts[1]}</div><div class="subtitle">Midnight Bloom</div></div>
+          <div class="row"><div class="micro">H3 &nbsp; / &nbsp; Space Grotesk Semibold</div><div class="venue micro">Live at the Riviera</div></div>
+          <div class="palette">${colors}</div>
+        </div>
+        <div>${poster(s)}<p class="use micro">${s.use}</p></div>
+      </div>
+    </section>`)
+}
+</script>
+</html>

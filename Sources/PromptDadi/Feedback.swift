@@ -93,8 +93,12 @@ enum Notifier {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(prompt, forType: .string)
         let what = afterStart ? "\(target.label) hit a problem" : "Couldn't send to \(target.label)"
-        post(what, "\(error.localizedDescription)\nYour prompt is on the clipboard.")
-        Toast.shared.show("\(what): prompt copied to clipboard", style: .failure, for: 4)
+        if target == .dot {
+            Toast.shared.show("\(error.localizedDescription)\nPrompt copied to clipboard.", style: .failure, for: 7)
+        } else {
+            post(what, "\(error.localizedDescription)\nYour prompt is on the clipboard.")
+            Toast.shared.show("\(what): prompt copied to clipboard", style: .failure, for: 4)
+        }
     }
 }
 

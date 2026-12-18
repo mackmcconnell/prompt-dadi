@@ -4,16 +4,29 @@
 
 A tiny Mac menu-bar app: press a hotkey anywhere, type a prompt, hit Return, and it starts a new
 thread in the **Codex** app or a new session in the **Claude** app's Code tab, in the project
-folder you pick, without leaving what you're doing.
+folder you pick. You can also message your existing **Dot** conversation in ChatGPT.
 
 - Default hotkey: **left ⌃ + left ⌘ + left ⇧ + Return** (change it in Settings)
 - Return sends, Shift-Return adds a line, Esc closes (your draft is kept)
-- ⌘1 Codex, ⌘2 Claude Code, ⌘P pin on/off, ⌘F search folders, ⌘M pick model, ⌘, Settings
+- ⌘1 Codex, ⌘2 Claude Code, ⌘3 Dot, ⌘P pin on/off, ⌘F search folders, ⌘M pick model, ⌘, Settings
 - Folders come from `~/code` (changeable), most recently used first; ⌘F fuzzy-searches them
 - Pick the model per prompt; each app's default model is saved in Settings (Codex: GPT-6.1-Sol, Claude: Opus 5.5). Thinking is always medium
 - Codex threads are pinned to the top of Pinned by default; Claude sessions can't be pinned yet
-- Prompts run in full auto, directly in the folder
+- Codex and Claude prompts run in full auto, directly in the folder
 - If anything fails you get a notification and the prompt is copied to your clipboard
+
+## Message Dot (experimental)
+
+1. **Always use Dot menu bar** is off by default. Prompt Dadi tries an open ChatGPT Dot input first. If none is found, it opens the Dot menu bar panel and dismisses it after sending. It leaves an already-open panel alone. A draft, multiple matches or uncertain delivery stops the send without retrying.
+2. Turn **Always use Dot menu bar** on to use the panel first and keep it open. Leave **Dot name** blank for automatic panel detection or enter the name to require a match.
+3. Click **Check Dot input**. Allow Prompt Dadi under **System Settings → Privacy & Security → Accessibility** if prompted, then check again. This checks recognition only.
+4. Press the launcher hotkey, choose **⌘3**, type your message and press Return. Dot uses its existing context without a project folder, model selection or pinning.
+
+Delivery depends on ChatGPT exposing the input and a nearby Send button through macOS Accessibility with English labels. Prompt Dadi never opens a new thread as a fallback. If submission is uncertain, check Dot for a draft or sent message before retrying.
+
+## Visual style guide
+
+Open [the style guide](style-guide/index.html) in a browser. Its fonts and artwork work offline. Type a headliner into the poster study to preview the lettering.
 
 ## Build and install
 
@@ -22,6 +35,11 @@ folder you pick, without leaving what you're doing.
 ```
 
 Builds `build/Prompt Dadi.app`, copies it to `~/Applications`, and launches it.
+
+The build uses an Apple Development certificate. If multiple identities match, set
+`PROMPT_DADI_SIGN_IDENTITY` to the certificate fingerprint from `security find-identity -v -p codesigning`.
+After switching from ad hoc signing, you may need to remove and re-add the installed app in Accessibility once.
+Future installs check the previous signed app’s identity before replacing it.
 
 ## Needs
 

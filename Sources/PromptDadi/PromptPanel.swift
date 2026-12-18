@@ -46,7 +46,7 @@ final class PromptModel: ObservableObject {
     func reset(keepText: Bool) {
         let s = AppSettings.shared
         if !keepText { text = "" }
-        target = s.defaultTarget
+        if !keepText || text.isEmpty { target = s.defaultTarget }
         pin = s.pinByDefault
         models = [.codex: s.codexModel, .claude: s.claudeModel]
         folders = s.folders()
@@ -211,7 +211,7 @@ final class PromptPanelController: NSObject, NSWindowDelegate {
 
     private func submit() {
         let text = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !model.folder.isEmpty else { return }
+        guard !text.isEmpty, model.target == .dot || !model.folder.isEmpty else { return }
         onSend?(text, model.target, model.folder, model.pin && model.target.canPin, model.model)
         sentLastTime = true
         textView.string = ""
@@ -241,20 +241,26 @@ private struct PromptView: View {
                 .labelsHidden()
                 .fixedSize()
 
-                chooserButton(.folder,
-                              model.folder.isEmpty ? "Choose folder" : (model.folder as NSString).lastPathComponent,
-                              help: "Choose folder (⌘F)")
-                chooserButton(.model, Models.name(model.model, for: model.target),
-                              help: "Model for this prompt (⌘M). The default is set in Settings")
+                if model.target == .dot {
+                    Text("Existing Dot conversation in ChatGPT")
+                        .font(.callout).foregroundStyle(.secondary)
+                } else {
+                    chooserButton(.folder,
+                                  model.folder.isEmpty ? "Choose folder" : (model.folder as NSString).lastPathComponent,
+                                  help: "Choose folder (⌘F)")
+                    chooserButton(.model, Models.name(model.model, for: model.target),
+                                  help: "Model for this prompt (⌘M). The default is set in Settings")
 
-                Toggle(isOn: $model.pin) {
-                    Label(model.pin && model.target.canPin ? "Pinned" : "Not pinned",
-                          systemImage: model.pin && model.target.canPin ? "pin.fill" : "pin.slash")
+                    Toggle(isOn: $model.pin) {
+                        Label(model.pin && model.target.canPin ? "Pinned" : "Not pinned",
+                              systemImage: model.pin && model.target.canPin ? "pin.fill" : "pin.slash")
+                    }
+                    .labelStyle(.iconOnly)
+                    .toggleStyle(.button)
+                    .disabled(!model.target.canPin)
+                    .help(model.target.canPin ? "Pin the new thread in Codex (⌘P)"
+                                              : "The Claude app can't pin sessions from outside yet")
                 }
-                .toggleStyle(.button)
-                .disabled(!model.target.canPin)
-                .help(model.target.canPin ? "Pin the new thread in Codex (⌘P)"
-                                          : "The Claude app can't pin sessions from outside yet")
 
                 Spacer()
 
@@ -264,12 +270,16 @@ private struct PromptView: View {
                 Button("Send ↩", action: submit)
                     .keyboardShortcut(.defaultAction)
             }
-            // Keyboard: ⌘1 Codex, ⌘2 Claude Code, ⌘P pin, ⌘F folder, ⌘M model, ⌘, settings, ⌘W close.
+            .onChange(of: model.target) { _, target in
+                if target == .dot, model.chooser != nil { closeSearch() }
+            }
+            // Keyboard: ⌘1 Codex, ⌘2 Claude Code, ⌘3 Dot, ⌘P pin, ⌘F folder, ⌘M model, ⌘, settings, ⌘W close.
             .background {
                 Group {
                     Button("") { model.target = .codex }.keyboardShortcut("1", modifiers: .command)
                     Button("") { model.target = .claude }.keyboardShortcut("2", modifiers: .command)
-                    Button("") { model.pin.toggle() }.keyboardShortcut("p", modifiers: .command)
+                    Button("") { model.target = .dot }.keyboardShortcut("3", modifiers: .command)
+                    Button("") { if model.target.canPin { model.pin.toggle() } }.keyboardShortcut("p", modifiers: .command)
                     Button("") { toggle(.folder) }.keyboardShortcut("f", modifiers: .command)
                     Button("") { toggle(.model) }.keyboardShortcut("m", modifiers: .command)
                     Button("", action: openSettings).keyboardShortcut(",", modifiers: .command)
@@ -298,10 +308,10 @@ private struct PromptView: View {
         }
         .buttonStyle(.borderless)
         .help(help)
-        .fixedSize()
     }
 
     private func toggle(_ kind: PromptModel.Chooser) {
+        guard model.target != .dot else { return }
         if model.chooser == kind { closeSearch(); return }
         model.query = ""
         model.chooser = kind
@@ -417,7 +427,7 @@ final class SubmitTextView: NSTextView {
         guard string.isEmpty else { return }
         let attrs: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.placeholderTextColor,
                                                     .font: font ?? .systemFont(ofSize: 15)]
-        ("Ask Codex or Claude…  (↩ send · ⇧↩ new line · esc close)" as NSString)
+        ("Ask Codex, Claude or Dot…  (↩ send · ⇧↩ new line · esc close)" as NSString)
             .draw(at: NSPoint(x: textContainerInset.width + 5, y: textContainerInset.height), withAttributes: attrs)
     }
 

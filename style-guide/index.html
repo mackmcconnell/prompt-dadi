@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prompt Dadi ✦ Visual Style Guide</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <p class="caps">Visual style guide</p>
+  <h1>Prompt Dadi</h1>
+  <div class="ornament" aria-hidden="true">✧ ✦ ✧</div>
+</header>
+<main>
+<div class="spread">
+<section>
+  <h2><span>01</span> Typography</h2>
+  <div class="type">
+    <div class="caps"><b>H1</b> Pinyon Script · Regular</div>
+    <div class="script" data-fit>Velvet Rose</div>
+  </div>
+  <div class="type">
+    <div class="caps"><b>H2</b> Bodoni Moda · Medium</div>
+    <div class="serif" data-fit>Midnight Bloom</div>
+  </div>
+  <div class="type">
+    <div class="caps"><b>H3</b> Space Grotesk · Semibold</div>
+    <div class="venue caps" data-fit>Live at the Riviera</div>
+  </div>
+  <div class="type">
+    <div class="caps"><b>Body</b> Space Grotesk · Regular</div>
+    <p>Come early for the last light on the water. Stay for the guitars, the velvet curtains and a dance floor full of stars.</p>
+  </div>
+</section>
+<section>
+  <h2><span>02</span> Color palette</h2>
+  <div class="colors">
+    <div style="--tone:var(--red)">Rose Red<code>#E50032</code></div>
+    <div style="--tone:var(--pink)">Candy Veil<code>#FFACDE</code></div>
+    <div style="--tone:var(--lilac)">Lilac Haze<code>#B599FF</code></div>
+    <div style="--tone:var(--aqua)">Mermaid<code>#72F4EF</code></div>
+    <div style="--tone:var(--pearl)">Pearl<code>#FAF6FF</code></div>
+    <div style="--tone:var(--ink)">Midnight<code>#230937</code></div>
+  </div>
+  <div class="foil"></div>
+  <div class="caption"><strong>Opal Wave</strong> <small>Mermaid · Lilac Haze · Candy Veil · Pearl</small></div>
+</section>
+</div>
+<section class="study">
+  <div class="notes">
+    <h2><span>03</span> Art direction</h2>
+    <h3>Roses in <em>orbit</em></h3>
+    <p>Start with a single red rose. Make it big enough to feel the curl of a petal. Give it the shine of wet lacquer and let a silver ring slip behind it.</p>
+    <p>For daylight, float the rose on opal silk. After dark, turn the silk into a violet sky and let the colors ripple across the water.</p>
+    <p>Save the script for the headliner. Give the show title a sharp serif and set the practical details in spaced capitals.</p>
+    <label class="caps" for="artist">Try a headliner on the poster</label>
+    <input id="artist" maxlength="26" value="Velvet Rose" autocomplete="off" spellcheck="false">
+  </div>
+  <figure aria-label="Sample concert poster">
+    <div class="caps">✦ &nbsp; Prompt Dadi presents &nbsp; ✦</div>
+    <div class="script" id="act" data-fit>Velvet Rose</div>
+    <div class="serif">Midnight Bloom</div>
+    <div class="caps">Live at the Riviera<br>June 21 &nbsp; ✦ &nbsp; Doors at 8 PM</div>
+  </figure>
+</section>
+</main>
+<script>
+const artist = document.querySelector('#artist')
+const act = document.querySelector('#act')
+function fit(el) {
+  el.style.fontSize = ''
+  if (el.scrollWidth > el.clientWidth) {
+    el.style.fontSize = parseFloat(getComputedStyle(el).fontSize) * el.clientWidth / el.scrollWidth * .97 + 'px'
+  }
+}
+function resize() { document.querySelectorAll('[data-fit]').forEach(fit) }
+artist.addEventListener('input', () => {
+  act.textContent = artist.value.trim() || 'Velvet Rose'
+  fit(act)
+})
+document.fonts.ready.then(resize)
+window.addEventListener('resize', resize)
+</script>
+</body>
+</html>

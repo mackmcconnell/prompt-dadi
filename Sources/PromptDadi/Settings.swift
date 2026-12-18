@@ -2,9 +2,9 @@ import Foundation
 import Combine
 
 enum Target: String, CaseIterable, Identifiable {
-    case codex, claude
+    case codex, claude, dot
     var id: String { rawValue }
-    var label: String { self == .codex ? "Codex" : "Claude Code" }
+    var label: String { switch self { case .codex: "Codex"; case .claude: "Claude Code"; case .dot: "Dot" } }
     var canPin: Bool { self == .codex }
 }
 
@@ -44,7 +44,7 @@ enum Models {
         return found
     }
 
-    static func options(for target: Target) -> [ModelOption] { target == .codex ? codex : claude }
+    static func options(for target: Target) -> [ModelOption] { target == .dot ? [] : target == .codex ? codex : claude }
 
     static func name(_ id: String, for target: Target) -> String {
         options(for: target).first { $0.id == id }?.name ?? id
@@ -77,7 +77,7 @@ final class AppSettings: ObservableObject {
         claudeModel = defaults.string(forKey: "claudeModel") ?? Models.claudeDefault
     }
 
-    func defaultModel(for target: Target) -> String { target == .codex ? codexModel : claudeModel }
+    func defaultModel(for target: Target) -> String { target == .dot ? "" : target == .codex ? codexModel : claudeModel }
 
     private func save<T: Encodable>(_ value: T, _ key: String) {
         if let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: key) }

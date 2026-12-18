@@ -59,15 +59,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func send(_ text: String, to target: Target, in folder: String, pin: Bool, model: String) {
-        AppSettings.shared.markUsed(folder)
+        if target != .dot { AppSettings.shared.markUsed(folder) }
         let name = (folder as NSString).lastPathComponent
-        Toast.shared.show("Sending to \(target.label)…", style: .working, for: 60)
+        let dotSender = target == .dot ? DotSender() : nil
+        let quiet = dotSender?.delivery.useMenuBar == false
+        if !quiet { Toast.shared.show("Sending to \(target.label)…", style: .working, for: 60) }
 
         let started: (Result<String, Error>) -> Void = { result in
             DispatchQueue.main.async {
                 switch result {
                 case .success:
-                    Toast.shared.show("Sent to \(target.label) · \(name)\(pin ? " · pinned" : "")", style: .success)
+                    guard !quiet else { return }
+                    Toast.shared.show(target == .dot ? "Submitted to Dot" : "Sent to \(target.label) · \(name)\(pin ? " · pinned" : "")", style: .success)
                 case .failure(let error):
                     Notifier.failed(target, prompt: text, error: error, afterStart: false)
                 }
@@ -75,6 +78,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         switch target {
+        case .dot:
+            guard let sender = dotSender else { return }
+            let key = ObjectIdentifier(sender)
+            inFlight[key] = sender
+            Task {
+                defer { inFlight[key] = nil }
+                do {
+                    try await sender.send(text)
+                    started(.success("dot"))
+                } catch {
+                    started(.failure(error))
+                }
+            }
         case .codex:
             let sender = CodexSender(folder: folder, model: model)
             let key = ObjectIdentifier(sender)
@@ -157,6 +173,9 @@ enum MainMenu {
 
 struct SettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
+    @AppStorage("dotName") private var dotName = ""
+    @AppStorage(DotDelivery.key) private var useDotMenuBar = false
+    @State private var dotCheck = ""
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
     var body: some View {
@@ -173,6 +192,31 @@ struct SettingsView: View {
             Picker("Default app", selection: $settings.defaultTarget) {
                 ForEach(Target.allCases) { Text($0.label).tag($0) }
             }
+            Toggle("Always use Dot menu bar", isOn: $useDotMenuBar)
+                .onChange(of: useDotMenuBar) { _, _ in dotCheck = "" }
+                .disabled(dotCheck == "Checking…")
+            HStack {
+                TextField("Dot name", text: $dotName, prompt: Text("Optional"))
+                    .onChange(of: dotName) { _, _ in dotCheck = "" }
+                Button("Check Dot input") {
+                    dotCheck = "Checking…"
+                    Task {
+                        do {
+                            try await DotSender().send(nil)
+                            dotCheck = "Found one empty Dot input. No message sent."
+                        } catch { dotCheck = error.localizedDescription }
+                    }
+                }
+                .disabled(dotCheck == "Checking…")
+            }
+            if !dotCheck.isEmpty {
+                Text(dotCheck).fixedSize(horizontal: false, vertical: true)
+            }
+            Text(useDotMenuBar
+                 ? "Opens the Dot panel when available. Leave the name blank to detect it automatically."
+                 : "Tries ChatGPT first. If needed, briefly opens the Dot panel and closes it after sending. Panels you opened stay open.")
+                .font(.footnote).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Picker("Default Codex model", selection: $settings.codexModel) {
                 ForEach(Models.codex) { Text($0.name).tag($0.id) }
             }
@@ -188,7 +232,7 @@ struct SettingsView: View {
                         launchAtLogin = SMAppService.mainApp.status == .enabled
                     }
                 }
-            Text("Prompts run in full auto with medium thinking, directly in the chosen folder. Claude Code sessions can't be pinned from outside the Claude app yet.")
+            Text("Codex and Claude run in full auto with medium thinking, directly in the chosen folder. Claude Code sessions can't be pinned from outside the Claude app yet.")
                 .font(.footnote).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -208,14 +252,14 @@ struct SettingsView: View {
 
 /// Test hooks, no UI:
 ///   PromptDadi --send codex|claude <folder> [--no-pin] <prompt>   run a sender, print what happens
-///   PromptDadi --snapshot <out.png> [codex|claude] [folder query|models]  render the prompt box to a PNG
+///   PromptDadi --snapshot <out.png> [codex|claude|dot] [folder query|models]  render the prompt box to a PNG
 @MainActor
 enum TestMode {
     static var keep: [AnyObject] = []
 
     static func run(_ args: [String]) -> Bool {
         if let i = args.firstIndex(of: "--send"), args.count > i + 3 {
-            let target = Target(rawValue: args[i + 1]) ?? .codex
+            guard let target = Target(rawValue: args[i + 1]), target != .dot else { exit(2) }
             let folder = args[i + 2]
             let pin = !args.contains("--no-pin")
             let prompt = args.last!
