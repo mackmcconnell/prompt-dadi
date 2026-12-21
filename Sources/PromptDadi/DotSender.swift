@@ -2,6 +2,11 @@ import AppKit
 
 /// Match composer metadata only. A sidebar link or a chat mentioning Dot is insufficient.
 enum DotIdentity {
+    // The menu bar includes the unread count until the panel opens.
+    static func isMenuLabel(_ label: String) -> Bool {
+        label == "Dot" || label.wholeMatch(of: #/Dot, [0-9]+ unread messages?/#) != nil
+    }
+
     static func nativeName(buttons: [String], configured: String) -> String? {
         let names = Set(buttons.compactMap { label -> String? in
             if label.hasPrefix("Call ") {
@@ -48,6 +53,29 @@ private extension AXUIElement {
     }
 }
 
+enum DotDraft {
+    case checkOnly, insert, replaceWhitespace, reuse
+
+    static func isBlank(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    static func action(value: String?, prompt: String?) throws -> Self {
+        guard let value else { throw SendError("Couldn’t read Dot’s input. Reopen Dot and try again.") }
+        guard let prompt else {
+            guard isBlank(value) else { throw SendError("Dot has an unsent draft. Send or clear it in Dot first.") }
+            return .checkOnly
+        }
+        guard !isBlank(prompt) else { throw SendError("The Dot prompt is empty.") }
+        if value.isEmpty { return .insert }
+        if isBlank(value) { return .replaceWhitespace }
+        guard value.utf8.elementsEqual(prompt.utf8) else {
+            throw SendError("Dot has a different draft. Send or clear it in Dot, then retry.")
+        }
+        return .reuse
+    }
+}
+
 struct DotDelivery {
     static let key = "useDotMenuBar"
     let useMenuBar: Bool
@@ -59,6 +87,13 @@ struct DotDelivery {
     enum Destination: Equatable {
         case chatGPT(pid_t)
         case panel(pid_t, dismiss: Bool)
+
+        func skipsTranscript(role: String) -> Bool {
+            // Native Dot shares a group between the composer and the transcript.
+            // Each past message is an AXTextArea inside the transcript's AXList.
+            if case .panel = self { return role == "AXList" }
+            return false
+        }
     }
 
     func destinations(menuBarPID: pid_t?, chatGPTPID: pid_t?) -> [Destination] {
@@ -125,11 +160,11 @@ final class DotSender: @unchecked Sendable {
             if canDismiss, let openedPanel { dismissPanel(openedPanel, app: app) }
         }
         if case .panel(_, let dismiss) = route {
-            let panel = try openDotPanel(app)
+            let panel = try openDotPanel(app, route: route)
             windows = [panel.window]
             if dismiss && panel.opened { openedPanel = panel.window }
             var buttons: [String] = []
-            try visit(windows[0]) { element, role in
+            try visit(windows[0], skip: route.skipsTranscript) { element, role in
                 if role == "AXButton" { buttons += element.labels }
             }
             guard let detected = DotIdentity.nativeName(buttons: buttons, configured: configured) else {
@@ -143,7 +178,7 @@ final class DotSender: @unchecked Sendable {
         }
         var fields: [AXUIElement] = []
         for window in windows {
-            try visit(window) { element, role in
+            try visit(window, skip: route.skipsTranscript) { element, role in
                 if ["AXTextArea", "AXTextField"].contains(role), self.matches(element, name: name) {
                     fields.append(element)
                 }
@@ -154,24 +189,38 @@ final class DotSender: @unchecked Sendable {
             throw SendError(fields.isEmpty ? "Open Dot in ChatGPT and check the Dot name in Settings."
                             : "Multiple Dot inputs found. Leave just one open.")
         }
-        guard field.value == "", matches(field, name: name) else {
-            throw SendError("Dot’s input changed or has a draft. Check it before trying again.")
+        guard matches(field, name: name) else {
+            throw SendError("Dot’s conversation changed. Reopen Dot and try again.")
         }
-        guard let prompt else { return true } // Settings check never edits or submits.
-        canDismiss = false
-        guard AXUIElementSetAttributeValue(field, "AXSelectedText" as CFString, prompt as CFString) == .success
-                || (field.value == "" && AXUIElementSetAttributeValue(field, "AXValue" as CFString, prompt as CFString) == .success)
-        else { throw SendError("ChatGPT didn’t allow editing the Dot input.") }
+        // Leave the panel visible for resolving draft conflicts. Never append to an existing draft.
+        if prompt != nil { canDismiss = false }
+        let original = field.value
+        let action = try DotDraft.action(value: original, prompt: prompt)
+        guard let prompt else { return true }
+        if action == .replaceWhitespace, let original {
+            // Select only the verified whitespace so it cannot prefix the outgoing text.
+            var range = CFRange(location: 0, length: original.utf16.count)
+            guard let selection = AXValueCreate(.cfRange, &range), field.value == original,
+                  AXUIElementSetAttributeValue(field, "AXSelectedTextRange" as CFString, selection) == .success,
+                  field.value == original, field.attribute("AXSelectedText") as? String == original,
+                  AXUIElementSetAttributeValue(field, "AXSelectedText" as CFString, prompt as CFString) == .success
+            else { throw SendError("Clear the blank space in Dot and retry.") }
+        } else if action == .insert {
+            guard field.value == "" else { throw SendError("Dot’s draft changed. Review it before retrying.") }
+            guard AXUIElementSetAttributeValue(field, "AXSelectedText" as CFString, prompt as CFString) == .success
+                    || (field.value == "" && AXUIElementSetAttributeValue(field, "AXValue" as CFString, prompt as CFString) == .success)
+            else { throw SendError("ChatGPT didn’t allow editing the Dot input.") }
+        }
 
         // The native composer updates the draft and enables Send independently.
         // Only poll before pressing. A failed AXPress may still have submitted.
-        let button = try waitForSend(field: field, name: name, prompt: prompt)
+        let button = try waitForSend(route: route, field: field, name: name, prompt: prompt)
         guard AXUIElementPerformAction(button, "AXPress" as CFString) == .success else {
             throw SendError("Dot didn’t confirm the Send press. Check the conversation before resending.")
         }
         for _ in 0..<20 {
             Thread.sleep(forTimeInterval: 0.1)
-            if field.value == "" {
+            if let value = field.value, DotDraft.isBlank(value) {
                 canDismiss = true
                 return true
             }
@@ -179,12 +228,12 @@ final class DotSender: @unchecked Sendable {
         throw SendError("Delivery uncertain. Check Dot before resending.")
     }
 
-    private func waitForSend(field: AXUIElement, name: String, prompt: String) throws -> AXUIElement {
+    private func waitForSend(route: DotDelivery.Destination, field: AXUIElement, name: String, prompt: String) throws -> AXUIElement {
         let until = min(deadline, Date().addingTimeInterval(3))
         repeat {
             Thread.sleep(forTimeInterval: 0.1)
             guard field.value == prompt, matches(field, name: name),
-                  let button = try sendButton(near: field),
+                  let button = try sendButton(near: field, route: route),
                   button.attribute("AXEnabled") as? Bool == true else { continue }
             guard field.value == prompt, matches(field, name: name) else { break }
             return button
@@ -197,7 +246,7 @@ final class DotSender: @unchecked Sendable {
 
     private func menuItem(_ app: AXUIElement) -> AXUIElement? {
         let items = app.children.filter { $0.role == "AXMenuBar" }.flatMap { $0.children }
-            .filter { $0.role == "AXMenuBarItem" && $0.labels.contains("Dot") }
+            .filter { $0.role == "AXMenuBarItem" && $0.labels.contains(where: DotIdentity.isMenuLabel) }
         return items.count == 1 ? items.first : nil
     }
 
@@ -214,7 +263,7 @@ final class DotSender: @unchecked Sendable {
         }
     }
 
-    private func openDotPanel(_ app: AXUIElement) throws -> (window: AXUIElement, opened: Bool) {
+    private func openDotPanel(_ app: AXUIElement, route: DotDelivery.Destination) throws -> (window: AXUIElement, opened: Bool) {
         func windows() -> [AXUIElement]? { app.attribute("AXWindows") as? [AXUIElement] }
         var opened = false
         if windows()?.isEmpty == true, let item = menuItem(app) {
@@ -223,8 +272,15 @@ final class DotSender: @unchecked Sendable {
             opened = true
         }
         for _ in 0..<20 {
-            if let panels = windows(), panels.count == 1, !panels[0].children.isEmpty {
-                return (panels[0], opened)
+            if let panels = windows(), panels.count == 1 {
+                // The panel shell can appear before the native composer is mounted.
+                var ready = false
+                try visit(panels[0], skip: route.skipsTranscript) { element, role in
+                    if ["AXTextArea", "AXTextField"].contains(role), element.value != nil {
+                        ready = true
+                    }
+                }
+                if ready { return (panels[0], opened) }
             }
             Thread.sleep(forTimeInterval: 0.1)
         }
@@ -245,13 +301,13 @@ final class DotSender: @unchecked Sendable {
     }
 
     /// Stay inside the composer's local group. Never send a global Return keystroke.
-    private func sendButton(near field: AXUIElement) throws -> AXUIElement? {
+    private func sendButton(near field: AXUIElement, route: DotDelivery.Destination) throws -> AXUIElement? {
         var node = field.parent
         for _ in 0..<6 {
             guard let group = node, ["AXGroup", "AXForm", "AXSection", "AXScrollArea"].contains(group.role) else { break }
             var buttons: [AXUIElement] = []
             var inputs: [AXUIElement] = []
-            try visit(group) { element, role in
+            try visit(group, skip: route.skipsTranscript) { element, role in
                 if ["AXTextArea", "AXTextField"].contains(role) { inputs.append(element) }
                 if role == "AXButton", element.labels.contains(where: { ["send", "send message", "send prompt"].contains($0.lowercased()) }) {
                     buttons.append(element)
@@ -265,14 +321,16 @@ final class DotSender: @unchecked Sendable {
     }
 
     private func visit(_ element: AXUIElement, depth: Int = 0,
+                       skip: (String) -> Bool = { _ in false },
                        inspect: (AXUIElement, String) -> Void) throws {
         remaining -= 1
         guard depth < 100, remaining >= 0, Date() < deadline else {
             throw SendError("Couldn’t finish checking ChatGPT. Close extra ChatGPT windows and try again.")
         }
         let role = element.role
+        if skip(role) { return }
         inspect(element, role)
         if ["AXButton", "AXStaticText", "AXImage", "AXTextField", "AXTextArea", "AXLink"].contains(role) { return }
-        for child in element.children { try visit(child, depth: depth + 1, inspect: inspect) }
+        for child in element.children { try visit(child, depth: depth + 1, skip: skip, inspect: inspect) }
     }
 }

@@ -20,7 +20,7 @@ Attachments are local file paths included in the prompt. Keep picked files in pl
 
 ## Message Dot (experimental)
 
-1. **Always use Dot menu bar** is off by default. Prompt Dadi tries an open ChatGPT Dot input first. If none is found, it opens the Dot menu bar panel and dismisses it after sending. It leaves an already-open panel alone. A draft, multiple matches or uncertain delivery stops the send without retrying.
+1. **Always use Dot menu bar** is off by default. Prompt Dadi tries an open ChatGPT Dot input first. If none is found, it opens the Dot menu bar panel and dismisses it after sending. It leaves an already-open panel alone. Retrying the exact same text reuses the existing draft. A different draft is preserved for review. Multiple matches or uncertain delivery stop the send without automatic retries.
 2. Turn **Always use Dot menu bar** on to use the panel first and keep it open. Leave **Dot name** blank for automatic panel detection or enter the name to require a match.
 3. Click **Check Dot input**. Allow Prompt Dadi under **System Settings → Privacy & Security → Accessibility** if prompted, then check again. This checks recognition only.
 4. Press the launcher hotkey, choose **⌘3**, type your message and press Return. Dot uses its existing context without a project folder, model selection or pinning.

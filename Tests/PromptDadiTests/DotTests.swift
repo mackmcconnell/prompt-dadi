@@ -22,6 +22,21 @@ final class DotTests: XCTestCase {
         XCTAssertEqual(try windowCount(), before)
     }
 
+    func testDraftRetry() throws {
+        XCTAssertEqual(try DotDraft.action(value: " ", prompt: nil), .checkOnly)
+        XCTAssertEqual(try DotDraft.action(value: " \n", prompt: "hi"), .replaceWhitespace)
+        XCTAssertThrowsError(try DotDraft.action(value: " hi ", prompt: "hi"))
+        XCTAssertThrowsError(try DotDraft.action(value: "", prompt: " "))
+        XCTAssertEqual(try DotDraft.action(value: "", prompt: nil), .checkOnly)
+        XCTAssertEqual(try DotDraft.action(value: "", prompt: "hello"), .insert)
+        XCTAssertEqual(try DotDraft.action(value: "hello", prompt: "hello"), .reuse)
+        XCTAssertThrowsError(try DotDraft.action(value: "hello", prompt: "hello "))
+        XCTAssertThrowsError(try DotDraft.action(value: "hello", prompt: "different"))
+        XCTAssertThrowsError(try DotDraft.action(value: "hello", prompt: nil))
+        XCTAssertThrowsError(try DotDraft.action(value: nil, prompt: "hello"))
+        XCTAssertThrowsError(try DotDraft.action(value: "", prompt: ""))
+    }
+
     func testQuietFallback() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -44,6 +59,24 @@ final class DotTests: XCTestCase {
         let original = DotDelivery(defaults: defaults)
         XCTAssertEqual(original.destinations(menuBarPID: 1, chatGPTPID: 2), [.panel(1, dismiss: false)])
         XCTAssertEqual(original.destinations(menuBarPID: nil, chatGPTPID: 2), [.chatGPT(2)])
+    }
+
+    func testNativeSendSearchSkipsTranscriptButChecksComposer() {
+        let panel = DotDelivery.Destination.panel(1, dismiss: true)
+        XCTAssertTrue(panel.skipsTranscript(role: "AXList"))
+        for role in ["AXScrollArea", "AXGroup", "AXTextArea", "AXTextField", "AXButton"] {
+            XCTAssertFalse(panel.skipsTranscript(role: role))
+        }
+        XCTAssertFalse(DotDelivery.Destination.chatGPT(2).skipsTranscript(role: "AXList"))
+    }
+
+    func testDotMenuLabelWithUnreadBadge() {
+        for label in ["Dot", "Dot, 1 unread message", "Dot, 2 unread messages", "Dot, 12 unread messages"] {
+            XCTAssertTrue(DotIdentity.isMenuLabel(label), label)
+        }
+        for label in ["ChatGPT Dot", "Dot Settings", "Dot, 2 unread messages elsewhere", "Other Dot, 1 unread message"] {
+            XCTAssertFalse(DotIdentity.isMenuLabel(label), label)
+        }
     }
 
     func testMenuBarDotIdentity() {
