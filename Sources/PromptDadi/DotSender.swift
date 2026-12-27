@@ -4,7 +4,8 @@ import AppKit
 enum DotIdentity {
     // The menu bar includes the unread count until the panel opens.
     static func isMenuLabel(_ label: String) -> Bool {
-        label == "Dot" || label.wholeMatch(of: #/Dot, [0-9]+ unread messages?/#) != nil
+        let value = label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return value == "dot" || value.wholeMatch(of: #/dot, [0-9]+ unread messages?/#) != nil
     }
 
     static func nativeName(buttons: [String], configured: String) -> String? {
@@ -123,27 +124,37 @@ final class DotSender: @unchecked Sendable {
     private var remaining = 0
 
     @MainActor
-    func send(_ prompt: String?) async throws {
+    func send(_ prompt: String?, checkClosedPanel: Bool = false) async throws {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
         guard AXIsProcessTrustedWithOptions(options as CFDictionary) else {
             throw SendError("Enable Prompt Dadi in System Settings → Privacy & Security → Accessibility.")
         }
-        let routes = delivery.destinations(
-            menuBarPID: NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.app").first?.processIdentifier,
-            chatGPTPID: NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.codex").first?.processIdentifier)
+        let menuBarPID = NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.app").first?.processIdentifier
+        let routes: [DotDelivery.Destination]
+        if checkClosedPanel {
+            guard prompt == nil, let menuBarPID else { throw SendError("Dot menu bar app is not running.") }
+            let app = AXUIElementCreateApplication(menuBarPID)
+            guard (app.attribute("AXWindows") as? [AXUIElement] ?? []).isEmpty else {
+                throw SendError("Close the existing Dot panel before checking automatic opening.")
+            }
+            routes = [.panel(menuBarPID, dismiss: true)]
+        } else {
+            routes = delivery.destinations(menuBarPID: menuBarPID,
+                chatGPTPID: NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.codex").first?.processIdentifier)
+        }
         let name = UserDefaults.standard.string(forKey: "dotName") ?? ""
         try await withCheckedThrowingContinuation { (result: CheckedContinuation<Void, Error>) in
             Self.queue.async {
                 result.resume(with: Result {
                     try self.delivery.attempt(routes) { route in
-                        try self.deliver(prompt, route: route, name: name)
+                        try self.deliver(prompt, route: route, name: name, checkClosedPanel: checkClosedPanel)
                     }
                 })
             }
         }
     }
 
-    private func deliver(_ prompt: String?, route: DotDelivery.Destination, name configured: String) throws -> Bool {
+    private func deliver(_ prompt: String?, route: DotDelivery.Destination, name configured: String, checkClosedPanel: Bool) throws -> Bool {
         let pid: pid_t
         switch route {
         case .chatGPT(let id), .panel(let id, _): pid = id
@@ -160,7 +171,7 @@ final class DotSender: @unchecked Sendable {
             if canDismiss, let openedPanel { dismissPanel(openedPanel, app: app) }
         }
         if case .panel(_, let dismiss) = route {
-            let panel = try openDotPanel(app, route: route)
+            let panel = try openDotPanel(app, route: route, checkClosedPanel: checkClosedPanel)
             windows = [panel.window]
             if dismiss && panel.opened { openedPanel = panel.window }
             var buttons: [String] = []
@@ -192,6 +203,7 @@ final class DotSender: @unchecked Sendable {
         guard matches(field, name: name) else {
             throw SendError("Dot’s conversation changed. Reopen Dot and try again.")
         }
+        if checkClosedPanel { return true } // The live probe verifies identity without reading the draft.
         // Leave the panel visible for resolving draft conflicts. Never append to an existing draft.
         if prompt != nil { canDismiss = false }
         let original = field.value
@@ -245,8 +257,22 @@ final class DotSender: @unchecked Sendable {
     }
 
     private func menuItem(_ app: AXUIElement) -> AXUIElement? {
-        let items = app.children.filter { $0.role == "AXMenuBar" }.flatMap { $0.children }
-            .filter { $0.role == "AXMenuBarItem" && $0.labels.contains(where: DotIdentity.isMenuLabel) }
+        var bars = app.children.filter { $0.role == "AXMenuBar" }
+        // Some macOS builds expose status items only through AXExtrasMenuBar.
+        for key in ["AXExtrasMenuBar", "AXMenuBar"] {
+            if let bar = app.attribute(key), CFGetTypeID(bar) == AXUIElementGetTypeID() {
+                let element = bar as! AXUIElement
+                if !bars.contains(element) { bars.append(element) }
+            }
+        }
+        var items: [AXUIElement] = []
+        for bar in bars {
+            for child in bar.children where
+                ["AXMenuBarItem", "AXButton"].contains(child.role) &&
+                child.labels.contains(where: DotIdentity.isMenuLabel) {
+                if !items.contains(child) { items.append(child) }
+            }
+        }
         return items.count == 1 ? items.first : nil
     }
 
@@ -263,27 +289,29 @@ final class DotSender: @unchecked Sendable {
         }
     }
 
-    private func openDotPanel(_ app: AXUIElement, route: DotDelivery.Destination) throws -> (window: AXUIElement, opened: Bool) {
+    private func openDotPanel(_ app: AXUIElement, route: DotDelivery.Destination, checkClosedPanel: Bool) throws -> (window: AXUIElement, opened: Bool) {
         func windows() -> [AXUIElement]? { app.attribute("AXWindows") as? [AXUIElement] }
         var opened = false
-        if windows()?.isEmpty == true, let item = menuItem(app) {
-            // Dot can report AXFailure even when the panel opens. Verify the window directly.
-            AXUIElementPerformAction(item, "AXPress" as CFString)
-            opened = true
-        }
-        for _ in 0..<20 {
-            if let panels = windows(), panels.count == 1 {
+        let until = Date().addingTimeInterval(5)
+        repeat {
+            let panels = windows() ?? []
+            if panels.count == 1 {
                 // The panel shell can appear before the native composer is mounted.
                 var ready = false
                 try visit(panels[0], skip: route.skipsTranscript) { element, role in
-                    if ["AXTextArea", "AXTextField"].contains(role), element.value != nil {
+                    if ["AXTextArea", "AXTextField"].contains(role), checkClosedPanel || element.value != nil {
                         ready = true
                     }
                 }
                 if ready { return (panels[0], opened) }
             }
-            Thread.sleep(forTimeInterval: 0.1)
-        }
+            if panels.isEmpty, !opened, let item = menuItem(app) {
+                // AXPress may report AXFailure even when Dot opens. Press once and verify the window.
+                opened = true
+                AXUIElementPerformAction(item, "AXPress" as CFString)
+            }
+            Thread.sleep(forTimeInterval: 0.15)
+        } while Date() < until
         throw SendError("Open one Dot panel from the Mac menu bar and try again.")
     }
 

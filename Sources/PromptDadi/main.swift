@@ -259,6 +259,19 @@ enum TestMode {
     static var keep: [AnyObject] = []
 
     static func run(_ args: [String]) -> Bool {
+        if args.contains("--check-closed-dot-panel") {
+            Task { @MainActor in
+                do {
+                    try await DotSender().send(nil, checkClosedPanel: true)
+                    print("Opened and verified Dot input from a closed panel. No message sent.")
+                    exit(0)
+                } catch {
+                    print(error.localizedDescription)
+                    exit(1)
+                }
+            }
+            return true
+        }
         if let i = args.firstIndex(of: "--send"), args.count > i + 3 {
             guard let target = Target(rawValue: args[i + 1]), target != .dot else { exit(2) }
             let folder = args[i + 2]

@@ -71,10 +71,12 @@ final class DotTests: XCTestCase {
     }
 
     func testDotMenuLabelWithUnreadBadge() {
-        for label in ["Dot", "Dot, 1 unread message", "Dot, 2 unread messages", "Dot, 12 unread messages"] {
+        for label in ["Dot", "Dot, 1 unread message", "Dot, 2 unread messages", "Dot, 12 unread messages",
+                      "Dot, 27 unread messages", "  DOT, 1 unread message "] {
             XCTAssertTrue(DotIdentity.isMenuLabel(label), label)
         }
-        for label in ["ChatGPT Dot", "Dot Settings", "Dot, 2 unread messages elsewhere", "Other Dot, 1 unread message"] {
+        for label in ["ChatGPT Dot", "Dot Settings", "Dot, 2 unread messages elsewhere", "Other Dot, 1 unread message",
+                      "Dot, open a menu", "Mail, 1 unread message"] {
             XCTAssertFalse(DotIdentity.isMenuLabel(label), label)
         }
     }
