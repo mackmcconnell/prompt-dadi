@@ -44,6 +44,12 @@ Goal: a prompt sent from the launcher must land in the target app as if typed th
 - No external way to pin/star a Code session found. Pin toggle is Codex-only for now.
 - Also exists: `claude://code/new?q=<prompt>` (opens a draft, does not send). Not used.
 
+## T3 Code (t3 v0.1.17)
+
+Use `t3 thread start --json <folder> -` with the prompt on stdin. T3 resolves the folder to a registered project and owns the new thread. Explicit overrides require both `--provider` and `--model`. The local provider IDs are `codex` and `claudeAgent`. No session import, window activation or Accessibility permission is needed.
+
+An unset project model can return "Pass modelSelection: the project has no default model." That rejection happens before thread creation, so the sender can launch once with an explicit fallback. Require both a thread ID and a run ID for success. Never repeat a launch after a timeout or missing acknowledgement.
+
 ## Failure handling
 
 Any step fails: macOS notification + prompt copied to the clipboard.

@@ -338,13 +338,15 @@ private struct PromptView: View {
                 .background(palette.toolbar)
             .onChange(of: model.target) { _, target in
                 if target == .dot, model.chooser != nil { closeSearch() }
+                else if model.chooser == .model { model.highlighted = 0 }
             }
-            // Keyboard: ⌘1 Codex, ⌘2 Claude Code, ⌘3 Dot, ⌘P pin, ⌘F folder, ⌘M model, ⌘, settings, ⌘W close.
+            // Keyboard: ⌘1 Codex, ⌘2 Claude Code, ⌘3 Dot, ⌘4 T3, ⌘P pin, ⌘F folder, ⌘M model, ⌘, settings, ⌘W close.
             .background {
                 Group {
                     Button("") { model.target = .codex }.keyboardShortcut("1", modifiers: .command)
                     Button("") { model.target = .claude }.keyboardShortcut("2", modifiers: .command)
                     Button("") { model.target = .dot }.keyboardShortcut("3", modifiers: .command)
+                    Button("") { model.target = .t3 }.keyboardShortcut("4", modifiers: .command)
                     Button("") { if model.target.canPin { model.pin.toggle() } }.keyboardShortcut("p", modifiers: .command)
                     Button("") { toggle(.folder) }.keyboardShortcut("f", modifiers: .command)
                     Button("") { toggle(.model) }.keyboardShortcut("m", modifiers: .command)
@@ -373,7 +375,7 @@ private struct PromptView: View {
                 let selected = model.target == target
                 Button { model.target = target } label: {
                     Text(target.label)
-                        .padding(.horizontal, 13)
+                        .padding(.horizontal, 10)
                         .frame(maxHeight: .infinity)
                         .foregroundStyle(selected ? palette.selected : palette.ink)
                         .overlay(alignment: .bottom) {
@@ -394,21 +396,24 @@ private struct PromptView: View {
                                   model.folder.isEmpty ? "Choose folder" : (model.folder as NSString).lastPathComponent,
                                   help: "Choose folder (⌘F)")
                     chooserButton(.model, Models.name(model.model, for: model.target),
-                                  help: "Model for this prompt (⌘M). The default is set in Settings")
+                                  help: model.target == .t3 ? "Model for this prompt (⌘M). Uses the T3 project default or GPT-6.3-Astra if unset"
+                                      : "Model for this prompt (⌘M). The default is set in Settings")
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 .padding(.horizontal, 14)
-                divider
-                let pinned = model.pin && model.target.canPin
-                Button { model.pin.toggle() } label: {
-                    toolIcon(pinned ? "pin.fill" : "pin.slash")
-                        .foregroundStyle(pinned ? palette.accent : palette.ink)
+                if model.target != .t3 {
+                    divider
+                    let pinned = model.pin && model.target.canPin
+                    Button { model.pin.toggle() } label: {
+                        toolIcon(pinned ? "pin.fill" : "pin.slash")
+                            .foregroundStyle(pinned ? palette.accent : palette.ink)
+                    }
+                    .accessibilityLabel(pinned ? "Unpin thread" : "Pin thread")
+                    .disabled(!model.target.canPin)
+                    .help(model.target.canPin ? "Pin the new thread in Codex (⌘P)"
+                                              : "The Claude app can't pin sessions from outside yet")
+                    divider
                 }
-                .accessibilityLabel(pinned ? "Unpin thread" : "Pin thread")
-                .disabled(!model.target.canPin)
-                .help(model.target.canPin ? "Pin the new thread in Codex (⌘P)"
-                                          : "The Claude app can't pin sessions from outside yet")
-                divider
             }
             Spacer(minLength: 0)
             divider
@@ -608,7 +613,7 @@ final class SubmitTextView: NSTextView {
         guard string.isEmpty else { return }
         let attrs: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.secondaryLabelColor,
                                                     .font: font ?? .systemFont(ofSize: 15)]
-        ("Ask Codex, Claude or Dot…  (↩ send · ⇧↩ new line · esc close)" as NSString)
+        ("Ask Codex, Claude, Dot or T3…  (↩ send · ⇧↩ new line · esc close)" as NSString)
             .draw(at: NSPoint(x: textContainerInset.width + 5, y: textContainerInset.height), withAttributes: attrs)
     }
 

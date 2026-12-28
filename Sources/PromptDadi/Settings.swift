@@ -2,9 +2,9 @@ import Foundation
 import Combine
 
 enum Target: String, CaseIterable, Identifiable {
-    case codex, claude, dot
+    case codex, claude, dot, t3
     var id: String { rawValue }
-    var label: String { switch self { case .codex: "Codex"; case .claude: "Claude Code"; case .dot: "Dot" } }
+    var label: String { switch self { case .codex: "Codex"; case .claude: "Claude Code"; case .dot: "Dot"; case .t3: "T3" } }
     var canPin: Bool { self == .codex }
 }
 
@@ -13,7 +13,7 @@ struct ModelOption: Hashable, Identifiable {
     let name: String    // what we show
 }
 
-/// Models to offer. Thinking level is always medium (not exposed).
+/// Direct Codex and Claude sends use medium effort. T3 manages its own defaults.
 enum Models {
     static let effort = "medium"
     static let codexDefault = "gpt-6.1-sol"
@@ -44,7 +44,23 @@ enum Models {
         return found
     }
 
-    static func options(for target: Target) -> [ModelOption] { target == .dot ? [] : target == .codex ? codex : claude }
+    static let t3Default = "project-default"
+    static let t3Fallback = "gpt-6.3-astra"
+    static let t3 = [
+        ModelOption(id: t3Default, name: "Project default"),
+        ModelOption(id: t3Fallback, name: "GPT-6.3-Astra"),
+        ModelOption(id: "claude-opus-5-6", name: "Opus 5.6"),
+        ModelOption(id: "claude-opus-5-5", name: "Opus 5.5"),
+    ]
+
+    static func options(for target: Target) -> [ModelOption] {
+        switch target {
+        case .codex: codex
+        case .claude: claude
+        case .dot: []
+        case .t3: t3
+        }
+    }
 
     static func name(_ id: String, for target: Target) -> String {
         options(for: target).first { $0.id == id }?.name ?? id
@@ -77,7 +93,14 @@ final class AppSettings: ObservableObject {
         claudeModel = defaults.string(forKey: "claudeModel") ?? Models.claudeDefault
     }
 
-    func defaultModel(for target: Target) -> String { target == .dot ? "" : target == .codex ? codexModel : claudeModel }
+    func defaultModel(for target: Target) -> String {
+        switch target {
+        case .codex: codexModel
+        case .claude: claudeModel
+        case .dot: ""
+        case .t3: Models.t3Default
+        }
+    }
 
     private func save<T: Encodable>(_ value: T, _ key: String) {
         if let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: key) }

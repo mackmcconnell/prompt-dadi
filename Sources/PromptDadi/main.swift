@@ -92,6 +92,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     started(.failure(error))
                 }
             }
+        case .t3:
+            let sender = T3Sender()
+            let key = ObjectIdentifier(sender)
+            inFlight[key] = sender
+            Task {
+                defer { inFlight[key] = nil }
+                do { started(.success(try await sender.send(prompt: text, folder: folder, model: model))) }
+                catch { started(.failure(error)) }
+            }
         case .codex:
             let sender = CodexSender(folder: folder, model: model)
             let key = ObjectIdentifier(sender)
@@ -233,7 +242,7 @@ struct SettingsView: View {
                         launchAtLogin = SMAppService.mainApp.status == .enabled
                     }
                 }
-            Text("Codex and Claude run in full auto with medium thinking, directly in the chosen folder. Claude Code sessions can't be pinned from outside the Claude app yet.")
+            Text("Codex and Claude run in full auto with medium thinking, directly in the chosen folder. T3 starts a new thread in an existing T3 project using its permission settings. Only Codex supports pinning.")
                 .font(.footnote).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -252,8 +261,8 @@ struct SettingsView: View {
 }
 
 /// Test hooks, no UI:
-///   PromptDadi --send codex|claude <folder> [--no-pin] <prompt>   run a sender, print what happens
-///   PromptDadi --snapshot <out.png> [codex|claude|dot] [folder query|models]  render the prompt box to a PNG
+///   PromptDadi --send codex|claude|t3 <folder> [--no-pin] <prompt>   run a sender, print what happens
+///   PromptDadi --snapshot <out.png> [codex|claude|dot|t3] [folder query|models]  render the prompt box to a PNG
 @MainActor
 enum TestMode {
     static var keep: [AnyObject] = []
@@ -291,7 +300,16 @@ enum TestMode {
                 case .failure(let e): done("failed to start: \(e.localizedDescription)"); exit(1)
                 }
             }
-            if target == .codex {
+            if target == .t3 {
+                let model = args.count == i + 6 && args[i + 3] == "--model" ? args[i + 4] : Models.t3Default
+                Task {
+                    do {
+                        let id = try await T3Sender().send(prompt: prompt, folder: folder, model: model)
+                        started(.success(id))
+                        exit(0)
+                    } catch { started(.failure(error)) }
+                }
+            } else if target == .codex {
                 let s = CodexSender(folder: folder, model: AppSettings.shared.codexModel)
                 keep.append(s)
                 s.send(prompt: prompt, folder: folder, pin: pin, onStarted: started, onFinished: finished)

@@ -3,20 +3,30 @@
 ![Prompt Dadi Banner](assets/prompt-dadi-banner.png)
 
 A tiny Mac menu-bar app: press a hotkey anywhere, type a prompt, hit Return, and it starts a new
-thread in the **Codex** app or a new session in the **Claude** app's Code tab, in the project
+thread in **Codex** or **T3**, or a new session in the **Claude** app's Code tab, in the project
 folder you pick. You can also message your existing **Dot** conversation in ChatGPT.
 
 - Default hotkey: **left ⌃ + left ⌘ + left ⇧ + Return** (change it in Settings)
 - Paste a screenshot with **⌘V**, or use the paperclip (**⌘O**) to pick files. Add up to five per prompt and click × to remove one.
 - Return sends, Shift-Return adds a line, Esc closes (your draft is kept)
-- ⌘1 Codex, ⌘2 Claude Code, ⌘3 Dot, ⌘P pin on/off, ⌘F search folders, ⌘M pick model, ⌘, Settings
+- ⌘1 Codex, ⌘2 Claude Code, ⌘3 Dot, ⌘4 T3, ⌘P pin on/off, ⌘F search folders, ⌘M pick model, ⌘, Settings
 - Folders come from `~/code` (changeable), most recently used first; ⌘F fuzzy-searches them
-- Pick the model per prompt; each app's default model is saved in Settings (Codex: GPT-6.1-Sol, Claude: Opus 5.5). Thinking is always medium
+- Pick the model per prompt; each app's default model is saved in Settings (Codex: GPT-6.1-Sol, Claude: Opus 5.5). Direct Codex and Claude sends use medium thinking
 - Codex threads are pinned to the top of Pinned by default; Claude sessions can't be pinned yet
 - Codex and Claude prompts run in full auto, directly in the folder
 - If anything fails you get a notification and the prompt is copied to your clipboard
 
 Attachments are local file paths included in the prompt. Keep picked files in place while the assistant reads them. Pasted images stay in memory until you send, then Prompt Dadi saves them as PNGs in `~/Library/Caches/PromptDadi/Attachments` and removes copies older than a week on launch. Dot gets plain paths after the message, separated by ` | ` for multiple files. It needs access to your Mac to open them.
+
+## Send to T3
+
+Keep T3 Code running with the `t3` CLI on your login shell's PATH. Add the project to T3 first.
+Press **⌘4** in the launcher, select the project with **⌘F**, and press Return. Each send starts
+a new thread in the background. Select T3 under Settings → Default app to skip ⌘4.
+
+T3 uses its own project permissions and model. If no default model is configured, Prompt Dadi
+uses GPT-6.3-Astra for that send. Use **⌘M** to override the model for one prompt. The success
+toast confirms T3 accepted the run. Check T3 for the result or any later errors.
 
 ## Message Dot (experimental)
 
@@ -56,6 +66,7 @@ How delivery works and why: see [NOTES.md](NOTES.md).
 ```bash
 .build/debug/PromptDadi --send codex ~/code/some-project "prompt"   # add --no-pin to skip pinning
 .build/debug/PromptDadi --send claude ~/code/some-project "prompt"
-.build/debug/PromptDadi --snapshot /tmp/panel.png codex
+.build/debug/PromptDadi --send t3 ~/code/some-project "prompt"   # optional --model gpt-6.3-astra before the prompt
+.build/debug/PromptDadi --snapshot /tmp/panel.png t3
 .build/debug/PromptDadi --snapshot /tmp/files.png codex --files assets/prompt-dadi-icon.png README.md
 ```
